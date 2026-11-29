@@ -13,6 +13,12 @@ public sealed record EmbedOptions
 
     /// <summary>New map name (the name shown in game). Null or empty keeps the current name.</summary>
     public string? MapName { get; init; }
+
+    /// <summary>
+    /// Re-embed everything: write every file already in the map again with the current cleanup (no icons,
+    /// uncompressed item bodies, smallest zip), even when nothing else changed. Content stays the same.
+    /// </summary>
+    public bool ReembedAll { get; init; }
 }
 
 public enum ItemState
@@ -106,7 +112,10 @@ public sealed class MapPlan
     /// <summary>Some placed objects still point to the original item instead of the embedded copy.</summary>
     internal bool NeedsRedirect => Items.Any(i => i.IsOurs && i.PlacedIds.Any(id => !id.Equals(i.EmbeddedName, StringComparison.OrdinalIgnoreCase)));
 
-    public bool NeedsWork => Items.Any(i => i.Changes) || NeedsRedirect || StaleFiles.Count > 0;
+    /// <summary>All files already in the map will be written again (EmbedOptions.ReembedAll, map has embedded files).</summary>
+    public bool Reembed { get; init; }
+
+    public bool NeedsWork => Items.Any(i => i.Changes) || NeedsRedirect || StaleFiles.Count > 0 || Reembed;
 
     public bool HasNotEmbedded => Items.Any(i => i.State is ItemState.WillEmbed or ItemState.WillAddUnchanged);
     public bool HasMissingFiles => Items.Any(i => i.State == ItemState.WillRestoreFiles);

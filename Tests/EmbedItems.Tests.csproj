@@ -21,4 +21,10 @@
         <ProjectReference Include="..\Core\EmbedItems.Core.csproj" />
     </ItemGroup>
 
+    <!-- small real items (copied from TM_GenericMapping.Tests): one with a WebP icon, one with a raw icon -->
+    <ItemGroup>
+        <None Include="Fixtures\**\*.Gbx" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\CHANGELOG.md" Link="CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

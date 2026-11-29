@@ -38,6 +38,7 @@ var embedOptions = new EmbedOptions
 {
     OverwriteFromDisk = !options.ContainsKey("--no-overwrite"),
     ReplaceOriginal = options.ContainsKey("--replace"),
+    ReembedAll = options.ContainsKey("--reembed"),
     MapName = options.GetValueOrDefault("--map-name"),
 };
 
@@ -153,6 +154,8 @@ static void PrintHelp() => Console.WriteLine("""
       --no-overwrite        keep items embedded earlier as they are (only put back missing files),
                             instead of updating them from your Items folder
       --replace             save over the original map instead of "<name> (embedded).Map.Gbx"
+      --reembed             write every file already in the map again (item icons removed, current
+                            compression), even when nothing changed; makes older embedded maps smaller
       --map-name <name>     new map name (default: unchanged)
 
     --filter <list>         comma separated: not-embedded, missing, outdated, all (default: all)

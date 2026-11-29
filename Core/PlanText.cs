@@ -33,6 +33,8 @@ public static class PlanText
         }
         if (plan.StaleFiles.Count > 0)
             yield return $"  {plan.StaleFiles.Count} file(s) in the map are no longer used and will be removed.";
+        if (plan.Reembed)
+            yield return "  Re-embed everything: all files in the map will be written again (smaller, same content).";
     }
 
     public static string ItemName(ItemPlan item) => $"Items\\{PathUtils.ToRef(item.OriginalPath)} ({item.PlacedCount}x)";
@@ -60,6 +62,7 @@ public static class PlanText
         Add(plan.Items.Count(i => i.State == ItemState.WillRestoreFiles), "missing files");
         Add(plan.Items.Count(i => i.State == ItemState.CannotEmbed), "can't embed");
         Add(plan.Items.Count(i => i.State == ItemState.UpToDate), "embedded");
+        if (plan.Reembed) parts.Add("re-embed");
         if (!plan.Validated) parts.Add("not validated");
         return parts.Count == 0 ? "nothing to embed" : string.Join(", ", parts);
     }

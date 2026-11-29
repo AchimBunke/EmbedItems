@@ -116,6 +116,46 @@ public static class GbxFileUtils
         return (ms.ToArray(), gbx.Node.Ident);
     }
 
+    /// <summary>
+    /// The same Gbx file with an uncompressed body; anything else (not a Gbx, already uncompressed, unreadable) is
+    /// returned unchanged. The map's zip deflates the file anyway, and deflate shrinks raw data much better than
+    /// LZO data (5-8% smaller zips in tests). The game itself embeds items uncompressed.
+    /// </summary>
+    public static byte[] Uncompressed(byte[] gbx)
+    {
+        // "GBX", u16 version, then format 'B', ref table compression, body compression ('C' or 'U')
+        if (gbx.Length < 8 || gbx[0] != 'G' || gbx[1] != 'B' || gbx[2] != 'X' || gbx[7] != 'C') return gbx;
+        try
+        {
+            var ms = new MemoryStream();
+            Gbx.Decompress(new MemoryStream(gbx), ms);
+            return ms.ToArray();
+        }
+        catch { return gbx; }   // can't be decompressed: embed it as it is
+    }
+
+    // Header chunk CGameCtnCollector 0x004 holds the icon (raw or WebP). Items the editor embeds into a map don't
+    // have it at all (checked against the originals). Setting Icon/IconWebP to null isn't enough: GBX.NET then
+    // writes a blank 64x64 raw icon (16 KB), so the chunk itself is removed.
+    const uint IconChunk = 0x2E001004;
+
+    /// <summary>
+    /// The item without its icon, like the editor embeds items (the icon is only for the editor's item browser).
+    /// Returns the input unchanged when it has no icon or can't be read.
+    /// </summary>
+    public static byte[] WithoutIcon(byte[] item)
+    {
+        try
+        {
+            var gbx = Gbx.Parse<CGameItemModel>(new MemoryStream(item));
+            if (!gbx.Node.Chunks.Remove(IconChunk)) return item;
+            var ms = new MemoryStream();
+            gbx.Save(ms);
+            return ms.ToArray();
+        }
+        catch { return item; }   // not readable as an item: embed it as it is
+    }
+
     public static Ident ReadIdent(byte[] item) => Gbx.ParseHeaderNode<CGameItemModel>(new MemoryStream(item)).Ident;
 
     /// <summary>Short content hash, stored in the marker to detect a changed disk file.</summary>

@@ -42,7 +42,8 @@ public static class FolderScanner
                 var plan = MapPlanner.Plan(path, tm, options);
                 bool match = (filter.HasFlag(ScanFilter.NotEmbedded) && plan.HasNotEmbedded)
                           || (filter.HasFlag(ScanFilter.MissingFiles) && plan.HasMissingFiles)
-                          || (filter.HasFlag(ScanFilter.Outdated) && plan.HasOutdated);
+                          || (filter.HasFlag(ScanFilter.Outdated) && plan.HasOutdated)
+                          || plan.Reembed;   // re-embed everything: every map with embedded files
                 if (match) found.Add(new MapScanEntry(path, plan.MapName, PlanText.Short(plan), plan.NeedsWork, null));
             }
             catch (Exception ex)

@@ -17,6 +17,12 @@ sealed class AppSettings
     /// <summary>Latest version found by that check (shown again until the next check).</summary>
     public string? LatestVersion { get; set; }
 
+    /// <summary>Version that ran last; a newer one at start means an update (shows what changed). Null = first start.</summary>
+    public string? LastRunVersion { get; set; }
+
+    /// <summary>Show what changed after an update ("Don't show again" in that window turns it off).</summary>
+    public bool ShowChangesAfterUpdate { get; set; } = true;
+
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EmbedItems", "settings.json");
 

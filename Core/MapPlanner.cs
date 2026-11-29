@@ -37,6 +37,7 @@ public static class MapPlanner
             MapPath = mapPath,
             MapName = map.MapName,
             Validated = map.AuthorTime is not null,
+            Reembed = options.ReembedAll && map.EmbeddedZipData is { Length: > 0 },
             Gbx = gbx,
         };
         var ctx = new Context(tm, ReadZip(map), options);
@@ -379,7 +380,9 @@ public static class MapPlanner
             }
 
             plan.FileCount++;
-            bool unchangedInMap = inZip is not null && !rewritten.Contains(path) && bytes.AsSpan().SequenceEqual(inZip);
+            // the map holds Gbx files uncompressed (see Embedder), the disk usually LZO-compressed: compare both forms
+            bool unchangedInMap = inZip is not null && !rewritten.Contains(path) &&
+                                  (bytes.AsSpan().SequenceEqual(inZip) || IsGbx(path) && GbxFileUtils.Uncompressed(bytes).AsSpan().SequenceEqual(inZip));
             if (!unchangedInMap)
                 plan.FilesToWrite[path] = bytes;
         }

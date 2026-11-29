@@ -37,20 +37,43 @@ public static class Embedder
         }
 
         var map = plan.Gbx.Node;
-        if (writes.Count > 0 || deletes.Count > 0)
+        var zips = new List<byte[]>();   // candidate zips; the map is saved with each and the smallest file wins (SaveSmallest)
+        int rewritten = 0;
+        if (writes.Count > 0 || deletes.Count > 0 || plan.Reembed)
         {
+            foreach (var path in writes.Keys.ToList())
+                writes[path] = Clean(path, writes[path]);
+            var original = (map.EmbeddedZipData ?? []).ToArray();
+            bool Replaced(string entryName) => PathUtils.ZipKey(entryName) is { } key && (writes.ContainsKey(key) || deletes.Contains(key));
+
+            // Re-embed everything: the other files in the map are cleaned too, under their own entry names (the
+            // game sometimes writes absolute paths like "C:/Users/x/Documents/Trackmania/Items/...", keep those).
+            var kept = ZipUtils.Read(original).Where(e => !Replaced(e.Name)).ToList();
+            if (plan.Reembed)
+            {
+                kept = kept.Select(e => e with { Data = Clean(e.Name, e.Data) }).ToList();
+                rewritten = kept.Count;
+            }
+
+            // 1. the way EmbedItems always did it: existing entries stay as they are, new ones .NET SmallestSize
             map.UpdateEmbeddedZipData(zip =>
             {
                 foreach (var entry in zip.Entries.ToList())
-                    if (PathUtils.ZipKey(entry.FullName) is { } key && (writes.ContainsKey(key) || deletes.Contains(key)))
+                    if (Replaced(entry.FullName) || (plan.Reembed && !entry.FullName.EndsWith('/')))
                         entry.Delete();
-                // .dds textures are mostly uncompressed, so the smallest setting pays off for map size
-                foreach (var (path, bytes) in writes)
+                var added = writes.Select(w => ("Items/" + w.Key, w.Value));
+                if (plan.Reembed) added = kept.Select(e => (e.Name, e.Data)).Concat(added);
+                foreach (var (name, bytes) in added)
                 {
-                    using var s = zip.CreateEntry("Items/" + path, CompressionLevel.SmallestSize).Open();
+                    using var s = zip.CreateEntry(name, CompressionLevel.SmallestSize).Open();
                     s.Write(bytes);
                 }
             });
+            zips.Add(map.EmbeddedZipData!);
+
+            // 2. the whole zip written again with the smallest compression per file (libdeflate)
+            var entries = kept.Concat(writes.Select(w => new ZipUtils.Entry("Items/" + w.Key, w.Value, DateTime.Now)));
+            zips.Add(ZipUtils.Write(entries));
         }
 
         // Placed objects point to the embedded copy. The author comes from the item itself: the map's list of
@@ -70,7 +93,8 @@ public static class Embedder
         if (rename) map.MapName = options.MapName!;
 
         var outPath = options.ReplaceOriginal ? plan.MapPath : OutputPath(plan.MapPath);
-        plan.Gbx.Save(outPath);
+        if (zips.Count == 0) plan.Gbx.Save(outPath);
+        else File.WriteAllBytes(outPath, SaveSmallest(plan.Gbx, zips));
 
         foreach (var item in plan.Items.Where(i => i.Changes))
         {
@@ -78,9 +102,39 @@ public static class Embedder
             foreach (var n in item.Notes) log("      - " + n);
         }
         if (deletes.Count > 0) log($"  Removed {deletes.Count} file(s) no longer used.");
+        if (rewritten > 0) log($"  Re-embedded {rewritten} file(s) already in the map.");
         log($"Saved {Path.GetFileName(outPath)} ({moved} placed object(s) use embedded items).");
         log("  Share this file as it is. Saving it in the editor removes the embedded files again (then just embed it once more).");
         return outPath;
+    }
+
+    /// <summary>
+    /// A file as it goes into the map, like the editor embeds items: items without icon, Gbx files with an
+    /// uncompressed body (the zip deflates them better than LZO does).
+    /// </summary>
+    static byte[] Clean(string name, byte[] bytes)
+    {
+        if (name.EndsWith(".Item.Gbx", StringComparison.OrdinalIgnoreCase)) bytes = GbxFileUtils.WithoutIcon(bytes);
+        return PathUtils.IsGbx(name) ? GbxFileUtils.Uncompressed(bytes) : bytes;
+    }
+
+    /// <summary>
+    /// The map file, saved with the candidate zip that gives the smallest file. The map body is LZO compressed over
+    /// everything, zip included, so the smallest zip isn't always the smallest map: maps with many similar items came
+    /// out 3% bigger with libdeflate, because .NET's Deflate output of similar files stays similar and LZO finds those
+    /// repeats. With the original way among the candidates, a map never gets bigger than before.
+    /// </summary>
+    static byte[] SaveSmallest(GBX.NET.Gbx<GBX.NET.Engines.Game.CGameCtnChallenge> gbx, List<byte[]> zips)
+    {
+        byte[]? best = null;
+        foreach (var zip in zips)
+        {
+            gbx.Node.EmbeddedZipData = zip;
+            var ms = new MemoryStream();
+            gbx.Save(ms);
+            if (best is null || ms.Length < best.Length) best = ms.ToArray();
+        }
+        return best!;
     }
 
     /// <summary>"Map.Map.Gbx" -> "Map (embedded).Map.Gbx". A map that already is an embedded copy is updated in place.</summary>

@@ -11,7 +11,8 @@ sealed class MainForm : Form
     // shared
     readonly TextBox tmFolder = new() { Dock = DockStyle.Fill };
     readonly CheckBox overwriteFromDisk = new() { Text = "Update embedded items from my Items folder", Checked = true, AutoSize = true };
-    readonly RadioButton saveAsNew = new() { Text = "Save as new file  (<name> (embedded).Map.Gbx)", Checked = true, AutoSize = true };
+    readonly CheckBox reembedAll = new() { Text = "Re-embed everything", AutoSize = true };
+    readonly RadioButton saveAsNew =new() { Text = "Save as new file  (<name> (embedded).Map.Gbx)", Checked = true, AutoSize = true };
     readonly RadioButton replaceOriginal = new() { Text = "Replace the original map", AutoSize = true };
     readonly RichTextBox log = new()
     {
@@ -43,6 +44,7 @@ sealed class MainForm : Form
     // updates (Help menu; the "available" entry sits at the right end of the menu bar and only shows when there is one)
     readonly AppSettings settings = AppSettings.Load();
     readonly ToolStripMenuItem checkForUpdates = new("Check for updates at start") { CheckOnClick = true };
+    readonly ToolStripMenuItem showChanges = new("Show changes after updates") { CheckOnClick = true };
     readonly ToolStripMenuItem updateAvailable = new() { Alignment = ToolStripItemAlignment.Right, Visible = false, ForeColor = Color.ForestGreen };
 
     public MainForm(string? initialMap)
@@ -93,7 +95,11 @@ sealed class MainForm : Form
         var menu = MenuBar();
         Controls.Add(menu);   // added after the Fill panel so it docks above it
         MainMenuStrip = menu;
-        Shown += async (_, _) => await UpdateCheckAtStart();
+        Shown += async (_, _) =>
+        {
+            ShowChangesAtStart();
+            await UpdateCheckAtStart();
+        };
 
         Log("EmbedItems copies custom items and the files they use (textures, meshes, ...) into a map, so other players see them.");
         Log("Validate your map in the editor first. Don't open and save the embedded map in the editor afterwards: the game removes");
@@ -108,10 +114,12 @@ sealed class MainForm : Form
     {
         var box = new GroupBox { Text = "Embed options", Dock = DockStyle.Top, AutoSize = true };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        flow.Controls.AddRange([overwriteFromDisk, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
+        flow.Controls.AddRange([overwriteFromDisk, reembedAll, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
         box.Controls.Add(flow);
         new ToolTip().SetToolTip(overwriteFromDisk, "Items embedded by EmbedItems before are replaced by the current version from your Items folder.\n" +
                                                     "Off: they are kept as they are; only missing files are put back.");
+        new ToolTip().SetToolTip(reembedAll, "Writes every file already in the map again, even when nothing changed:\n" +
+                                             "item icons removed, current compression. Makes maps embedded earlier smaller; their content stays the same.");
         return box;
     }
 
@@ -121,7 +129,18 @@ sealed class MainForm : Form
         help.DropDownItems.Add("Check for updates", null, (_, _) => _ = CheckForUpdates(manual: true));
         help.DropDownItems.Add(checkForUpdates);
         help.DropDownItems.Add(new ToolStripSeparator());
+        help.DropDownItems.Add("Changelog", null, (_, _) => ShowChanges(ReadChangelog(), "EmbedItems changelog", offerDontShow: false));
+        help.DropDownItems.Add(showChanges);
+        help.DropDownItems.Add(new ToolStripSeparator());
         help.DropDownItems.Add("About EmbedItems", null, (_, _) => ShowAbout());
+
+        showChanges.Checked = settings.ShowChangesAfterUpdate;
+        showChanges.ToolTipText = "After an update, the first start shows what changed in the new version.";
+        showChanges.CheckedChanged += (_, _) =>
+        {
+            settings.ShowChangesAfterUpdate = showChanges.Checked;
+            settings.Save();
+        };
 
         checkForUpdates.Checked = settings.CheckForUpdates == true;
         checkForUpdates.ToolTipText = "Asks GitHub once a day whether a newer version exists (a normal web request, no personal data).\n" +
@@ -167,6 +186,62 @@ sealed class MainForm : Form
         };
         dialog.Controls.Add(layout);
         dialog.ShowDialog(this);
+    }
+
+    /// <summary>
+    /// After an update (a newer version than the one that ran last): shows what changed since then. Nothing at the
+    /// first start (a new user gets no changelog) and in local builds (no version).
+    /// </summary>
+    void ShowChangesAtStart()
+    {
+        if (UpdateChecker.CurrentVersion() is not { } current) return;
+        var lastRun = UpdateChecker.ParseTag(settings.LastRunVersion);
+        if (lastRun == current) return;
+
+        settings.LastRunVersion = current.ToString(3);
+        settings.Save();
+        if (lastRun is null || lastRun > current || !settings.ShowChangesAfterUpdate) return;
+
+        var changes = Changelog.Between(ReadChangelog(), lastRun, current);
+        if (changes.Count > 0) ShowChanges(changes, $"What's new in EmbedItems {current.ToString(3)}", offerDontShow: true);
+    }
+
+    static List<Changelog.Entry> ReadChangelog()
+    {
+        using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("CHANGELOG.md");
+        return stream is null ? [] : Changelog.Parse(new StreamReader(stream).ReadToEnd());
+    }
+
+    /// <summary>Changelog window. offerDontShow: adds "Don't show again", which turns off the window after updates.</summary>
+    void ShowChanges(List<Changelog.Entry> entries, string title, bool offerDontShow)
+    {
+        var text = new TextBox
+        {
+            Text = entries.Count > 0 ? Changelog.Format(entries) : "No changelog in this build.",
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+            BackColor = SystemColors.Window, BorderStyle = BorderStyle.None, Margin = new Padding(12),
+        };
+        var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
+        var dontShow = new Button { Text = "Don't show again", AutoSize = true, DialogResult = DialogResult.Ignore, Visible = offerDontShow };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+        buttons.Controls.AddRange([ok, dontShow]);
+
+        using var dialog = new Form
+        {
+            Text = title, Size = new Size(620, 420), MinimizeBox = false, ShowInTaskbar = false,
+            StartPosition = FormStartPosition.CenterParent, AcceptButton = ok, CancelButton = ok, Font = Font,
+        };
+        var padding = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        padding.Controls.Add(text);
+        dialog.Controls.Add(padding);
+        dialog.Controls.Add(buttons);
+        dialog.Shown += (_, _) => text.Select(0, 0);   // no selected text when it opens
+
+        if (dialog.ShowDialog(this) == DialogResult.Ignore)
+        {
+            showChanges.Checked = false;   // saves the setting (CheckedChanged)
+            Log("Changes after updates won't be shown anymore. Turn them back on under Help.");
+        }
     }
 
     static LinkLabel Link(string text, string url)
@@ -545,6 +620,7 @@ sealed class MainForm : Form
     {
         OverwriteFromDisk = overwriteFromDisk.Checked,
         ReplaceOriginal = replaceOriginal.Checked,
+        ReembedAll = reembedAll.Checked,
     };
 
     bool TryGetInputs(out TrackmaniaFolder tm, bool needMap)

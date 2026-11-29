@@ -36,6 +36,9 @@ Both are single self-contained files (no .NET install needed). Put them anywhere
 - **Embed options** (top):
   - *Update embedded items from my Items folder* (on by default): items embedded before are replaced by the
     current version from your Items folder. Off: they're kept and only missing files are put back.
+  - *Re-embed everything*: writes every file already in the map again, even when nothing changed (item icons
+    removed, current compression). Use it to make maps embedded with older versions smaller. With it, the
+    Folder tab lists every map that has embedded files.
   - *Save as new file* or *Replace the original map*.
 
 You can also drop a map onto `EmbedItems.exe` to open it.
@@ -44,6 +47,10 @@ You can also drop a map onto `EmbedItems.exe` to open it.
 at most once a day (a normal web request to the release page, no personal data) and shows an entry at the right
 of the menu bar when a new release exists. Nothing is downloaded automatically. Under **Help**, *Check for updates
 at start* changes your answer and *Check for updates* checks right away. The command line never checks.
+
+**What's new**: the first start after an update shows what changed (from [CHANGELOG.md](CHANGELOG.md)).
+*Don't show again* turns that off; *Help > Show changes after updates* turns it back on, and *Help > Changelog*
+shows all versions.
 
 ## Command line
 
@@ -57,6 +64,7 @@ EmbedItemsCli watch [<mapsFolder>] [embed options]
 Embed options:
   --no-overwrite        keep items embedded earlier as they are (only put back missing files)
   --replace             save over the original map
+  --reembed             write every file already in the map again (icons removed, current compression)
   --map-name <name>     new map name (default: unchanged)
 
 --filter <list>         not-embedded, missing, outdated, all (default: all)
@@ -75,6 +83,10 @@ map. EmbedItems solves this like this:
 - The item's original path is stored in its description (`[EmbedItems] Items\Trees\Tree.Item.Gbx`). That's how
   EmbedItems finds the item again for updates and how Extract puts it back where it was.
 - The item's author is never changed (items whose author was changed afterwards don't show in play mode).
+- Like the editor does when it embeds items, their icons are left out (they're only for the editor's item
+  browser). Items extracted from a map therefore have no icon until you save them in the item editor again.
+- The map is kept as small as possible: items are stored uncompressed inside the map's zip (it compresses them
+  better), and the zip is written in two ways (the classic one and libdeflate); the smaller map file is saved.
 - Items without extra files that aren't in the map yet are added unchanged at their own path, the way the editor
   does when saving. So a map that never went through the editor (for example a generated one) is complete too.
   Once in the map, they are treated like items the game embedded and left alone.

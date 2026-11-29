@@ -32,4 +32,9 @@
         <ProjectReference Include="..\Core\EmbedItems.Core.csproj" />
     </ItemGroup>
 
+    <!-- shown after an update and under Help > Changelog -->
+    <ItemGroup>
+        <EmbeddedResource Include="..\CHANGELOG.md" LogicalName="CHANGELOG.md" />
+    </ItemGroup>
+
 </Project>
