@@ -74,30 +74,32 @@ Embed options:
 ## What happens to an item
 
 Trackmania only loads an embedded file's dependencies if they are **below that file's own folder** in the map.
-An item in `Items\Trees\` that uses `Items\_Assets\Tex.dds` therefore doesn't work when simply copied into the
-map. EmbedItems solves this like this:
+A part in `Items\Trees\_Shared\` that uses `Items\_Assets\Tex.Texture.Gbx` therefore doesn't work when simply copied
+into the map. EmbedItems places every file (items and the files they use alike) by one rule:
 
-- Items that use extra files are copied into the map's **Items root** as `<name>_<id>.Item.Gbx`, where every
-  other file is below them. Their references are rewritten accordingly.
-- The files they use keep their usual paths, so items that share a texture share one copy.
-- The item's original path is stored in its description (`[EmbedItems] Items\Trees\Tree.Item.Gbx`). That's how
-  EmbedItems finds the item again for updates and how Extract puts it back where it was.
+- A file whose references all lead below its own folder keeps its path, so items that share a file share one copy.
+- A file with a reference above its own folder moves to the map's **Items root** as `<name>_<id>.<ext>` (for example
+  `Tree_3fa2c1d4.Item.Gbx`), where every other file is below it. Its references are rewritten for its new place.
+- Files that use a moved file get their references rewritten too; if that leaves them pointing above their own folder,
+  they move as well, up to the items. Files below a moved file keep their paths.
+- Where each file came from is stored in the map's metadata (a script metadata trait named `EmbedItems`: zip entry,
+  original path, and a hash of the file on disk). That's how EmbedItems sees which files changed in your Items folder
+  or went missing after an editor save, and how Extract puts every file back where it was. Files in the map that
+  aren't listed there were put there by the game or another tool and are left alone. Maps embedded with versions
+  before 3.0 stored the original path in each item's description instead; those are still read.
 - The item's author is never changed (items whose author was changed afterwards don't show in play mode).
 - Like the editor does when it embeds items, their icons are left out (they're only for the editor's item
   browser). Items extracted from a map therefore have no icon until you save them in the item editor again.
 - The map is kept as small as possible: items are stored uncompressed inside the map's zip (it compresses them
   better), and the zip is written in two ways (the classic one and libdeflate); the smaller map file is saved.
+  Extracted Gbx files are therefore uncompressed; the game reads them the same way.
 - Items without extra files that aren't in the map yet are added unchanged at their own path, the way the editor
   does when saving. So a map that never went through the editor (for example a generated one) is complete too.
-  Once in the map, they are treated like items the game embedded and left alone.
 - Textures named by custom materials (UserTextures / BaseTexture, `Items\...` paths) are embedded at that path.
   Moving items never read those from the map, only from the Items folder.
 
-An item can't be embedded (and is reported and left unchanged) when:
-
-- it uses a file outside your Items folder, or
-- one of its dependency files (for example a `.Texture.Gbx`) points to a file **above** its own folder
-  (`..\Image\x.dds`). Keep such files next to, or below, the file that uses them.
+An item can't be embedded (and is reported and left unchanged) when it, or a file it uses, references a file
+outside your Items folder.
 
 Custom blocks aren't supported yet.
 

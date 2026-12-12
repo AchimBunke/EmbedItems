@@ -23,7 +23,7 @@ public sealed record EmbedOptions
 
 public enum ItemState
 {
-    /// <summary>From the Items folder; will be moved to the Items root and embedded with its files.</summary>
+    /// <summary>From the Items folder; will be embedded with its files (moved to the Items root if it has to).</summary>
     WillEmbed,
     /// <summary>Embedded by EmbedItems before; will be replaced by the newer version from the Items folder.</summary>
     WillUpdate,
@@ -33,7 +33,8 @@ public enum ItemState
     UpToDate,
     /// <summary>
     /// Uses no extra files and is not in the map yet; its file is added unchanged at its own path, like the editor does
-    /// when saving. Needed for maps that are never saved in the editor (e.g. generated ones).
+    /// when saving. Needed for maps that are never saved in the editor (e.g. generated ones). It gets a row in the
+    /// map's EmbedTable like any other file, so later it is updated like the others.
     /// </summary>
     WillAddUnchanged,
     /// <summary>Embedded by the game or another tool; left alone.</summary>
@@ -50,7 +51,7 @@ public sealed class ItemPlan
     /// <summary>Path relative to the Items folder where the item lives on disk (or came from).</summary>
     public required string OriginalPath { get; init; }
 
-    /// <summary>File name in the Items root of the map, e.g. "Tree_3fa2c1d4.Item.Gbx".</summary>
+    /// <summary>Zip entry of the item in the map (Items-relative): its original path, or e.g. "Tree_3fa2c1d4.Item.Gbx" in the root.</summary>
     public string? EmbeddedName { get; set; }
 
     public ItemState State { get; set; }
@@ -68,28 +69,25 @@ public sealed class ItemPlan
     /// <summary>Item ids of placed objects that should point to the embedded item afterwards.</summary>
     internal HashSet<string> PlacedIds { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>New item file to write at EmbeddedName (null = keep the one in the map).</summary>
-    internal byte[]? ItemBytes { get; set; }
-
     /// <summary>Ident of the embedded item; placed objects must carry the same author.</summary>
     internal Ident? Ident { get; set; }
 
-    /// <summary>Files to write into the map (Items-relative path -> content).</summary>
+    /// <summary>Files to write into the map, the item included (zip entry, Items-relative -> content).</summary>
     internal Dictionary<string, byte[]> FilesToWrite { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>All files the item needs after embedding (to know which old files nobody uses anymore).</summary>
+    /// <summary>All zip entries the item needs after embedding, itself included (to know which old files nobody uses anymore).</summary>
     internal HashSet<string> NeededFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Files the previously embedded version used.</summary>
-    internal HashSet<string> OldFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>EmbedTable rows of those files.</summary>
+    internal List<EmbedTable.Row> Rows { get; } = [];
 
-    /// <summary>Map entry to remove because the item is now embedded under EmbeddedName.</summary>
+    /// <summary>Entry of an item the game embedded (not ours) to remove because it is now embedded properly under EmbeddedName.</summary>
     internal string? OldZipKey { get; set; }
 
     public bool Changes => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.WillAddUnchanged;
 
     /// <summary>True once the item is (or will be) embedded by EmbedItems under its own name (placed objects point to it).</summary>
-    internal bool IsOurs => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.UpToDate;
+    internal bool IsOurs => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.UpToDate or ItemState.WillAddUnchanged;
 }
 
 /// <summary>Result of scanning a map: what embedding would do. Embedder.Apply carries it out.</summary>
@@ -106,8 +104,11 @@ public sealed class MapPlan
 
     internal Gbx<CGameCtnChallenge> Gbx { get; init; } = null!;   // always set by MapPlanner
 
-    /// <summary>Map entries no item needs anymore (files of an older version of an embedded item).</summary>
+    /// <summary>Map entries EmbedItems wrote earlier that no item needs anymore (older versions, items no longer placed).</summary>
     internal HashSet<string> StaleFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The EmbedTable to store with the map, by zip entry.</summary>
+    internal Dictionary<string, EmbedTable.Row> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Some placed objects still point to the original item instead of the embedded copy.</summary>
     internal bool NeedsRedirect => Items.Any(i => i.IsOurs && i.PlacedIds.Any(id => !id.Equals(i.EmbeddedName, StringComparison.OrdinalIgnoreCase)));

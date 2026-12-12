@@ -31,7 +31,6 @@ public static class Embedder
         var deletes = new HashSet<string>(plan.StaleFiles, StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Items.Where(i => i.Changes))
         {
-            if (item.ItemBytes is not null) writes[item.EmbeddedName!] = item.ItemBytes;
             foreach (var (path, bytes) in item.FilesToWrite) writes[path] = bytes;
             if (item.OldZipKey is not null) deletes.Add(item.OldZipKey);
         }
@@ -86,11 +85,13 @@ public static class Embedder
         {
             if (o.ItemModel.Id is not { } id || !targets.TryGetValue(PathUtils.Norm(id), out var item) || item.Ident is not { } ident)
                 continue;
-            o.ItemModel = o.ItemModel with { Id = item.EmbeddedName!, Collection = ident.Collection, Author = ident.Author };
+            // backslashes like the game writes item paths (an item that kept its path sits in a folder)
+            o.ItemModel = o.ItemModel with { Id = PathUtils.ToRef(item.EmbeddedName!), Collection = ident.Collection, Author = ident.Author };
             moved++;
         }
 
         if (rename) map.MapName = options.MapName!;
+        EmbedTable.Write(map, plan.Rows.Values);
 
         var outPath = options.ReplaceOriginal ? plan.MapPath : OutputPath(plan.MapPath);
         if (zips.Count == 0) plan.Gbx.Save(outPath);

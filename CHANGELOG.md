@@ -3,6 +3,18 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.0.0
+
+- Every file follows the same rule now, items and the files they use alike: a file keeps its path when everything it
+  uses is below its folder, otherwise it moves to the map's Items root (`<name>_<id>.<ext>`), and the files using it
+  follow. So files that use files elsewhere in your Items folder (for example a shared part using a texture in a
+  library folder) can be embedded now; before, such an item couldn't be embedded.
+- Items whose files are all below them keep their own path in the map instead of moving to the root.
+- Where each file came from is stored in the map's metadata instead of the item's Description. It survives an editor
+  save, so embedding again knows exactly which files went missing. Extract rebuilds your original folders from it.
+- Files of embedded items that are no longer placed in the map are removed when embedding.
+- Maps embedded with older versions are still read (from the Description line) and keep their layout.
+
 ## 2.3.0
 
 - Smaller maps: items are stored without their icons (like the editor does when it embeds items), and the map is

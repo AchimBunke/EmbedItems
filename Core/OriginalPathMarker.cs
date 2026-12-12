@@ -1,25 +1,16 @@
 namespace EmbedItems.Core;
 
 /// <summary>
-/// The line EmbedItems adds to an embedded item's Description:
+/// The line EmbedItems before 3.0 added to an embedded item's Description:
 ///   [EmbedItems] Items\Testing\Trees\Tree.Item.Gbx #3fa2c1d4e5f60718
-/// It records where the item came from (so Extract can put it back and Embed can find it on disk again)
-/// and a hash of the disk file it was built from (so a scan can tell whether the disk version changed).
-/// The Description survives saving the map in the editor and doesn't affect the item in game.
+/// (original path + hash of the disk file). No longer written: the map's EmbedTable replaced it. Still read, so maps
+/// embedded with older versions keep working (EmbedTable turns the markers into rows), and removed when extracting.
 /// </summary>
 public static class OriginalPathMarker
 {
     const string Prefix = "[EmbedItems] Items\\";
 
     public record Info(string OriginalPath, string Hash);
-
-    /// <summary>Description with the marker for <paramref name="originalPath"/> (Items-relative), replacing an old one.</summary>
-    public static string Apply(string? description, string originalPath, string hash)
-    {
-        var rest = Remove(description);
-        var line = $"{Prefix}{PathUtils.ToRef(originalPath)} #{hash}";
-        return rest.Length == 0 ? line : rest + "\n" + line;
-    }
 
     public static Info? Read(string? description)
     {

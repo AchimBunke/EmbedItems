@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using GBX.NET;
 using GBX.NET.Engines.Game;
 using static EmbedItems.Core.PathUtils;
@@ -14,9 +13,10 @@ public sealed record ExtractOptions
 public sealed record ExtractResult(List<string> Written, List<string> Skipped, List<string> Problems);
 
 /// <summary>
-/// Writes the items EmbedItems embedded in a map back to disk, at their original place in the Items folder
-/// (read from the marker in each item's Description), with their files at the paths they have in the map.
-/// The item's references are turned back into paths relative to its original folder ("..\..\Tex\x.dds").
+/// Writes the files EmbedItems embedded in a map back to disk, each at its original place in the Items folder (read
+/// from the map's EmbedTable), so the original folder structure comes back. References to files that were moved in
+/// the map are turned back into paths relative to the original folder ("..\..\Tex\x.dds"). Files where nothing moved
+/// are written exactly as they are in the map.
 /// </summary>
 public static class Extractor
 {
@@ -25,74 +25,56 @@ public static class Extractor
         GbxSetup.Init();
         var map = Gbx.ParseNode<CGameCtnChallenge>(mapPath);
         var result = new ExtractResult([], [], []);
-        if (map.EmbeddedZipData is not { Length: > 0 } data)
+        if (map.EmbeddedZipData is not { Length: > 0 })
         {
             log("The map has no embedded files.");
             return result;
         }
 
-        var zip = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        using (var archive = new ZipArchive(new MemoryStream(data)))
-            foreach (var e in archive.Entries)
-                if (!e.FullName.EndsWith('/') && ZipKey(e.FullName) is { } key)
-                {
-                    using var s = e.Open();
-                    var ms = new MemoryStream();
-                    s.CopyTo(ms);
-                    zip.TryAdd(key, ms.ToArray());
-                }
+        var zip = MapPlanner.ReadZip(map);
+        var rows = EmbedTable.Read(map, zip, tm);
+        foreach (var key in zip.Keys.Where(k => IsItem(k) && !rows.ContainsKey(k)))
+            log($"  Items\\{ToRef(key)}: not embedded by EmbedItems, skipped.");
 
-        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int ours = 0;
-        foreach (var (key, bytes) in zip.Where(f => IsItem(f.Key)).ToList())
+        string OriginalOf(string entry) => rows.TryGetValue(entry, out var r) ? r.Original : entry;
+
+        foreach (var row in rows.Values.OrderBy(r => r.Original, StringComparer.OrdinalIgnoreCase))
         {
-            OriginalPathMarker.Info? marker;
-            try { marker = OriginalPathMarker.Read(GbxFileUtils.ReadDescription(bytes)); }
-            catch { marker = null; }
-            if (marker is null)
+            if (!zip.TryGetValue(row.Entry, out var bytes))
             {
-                log($"  Items\\{ToRef(key)}: not embedded by EmbedItems (no original path stored), skipped.");
+                result.Problems.Add($"Items\\{ToRef(row.Original)} is not in the map (probably removed by an editor save).");
                 continue;
             }
-            ours++;
-            var original = marker.OriginalPath;
-            log($"  {key} -> Items\\{ToRef(original)}");
+            if (row.Moved) log($"  {ToRef(row.Entry)} -> Items\\{ToRef(row.Original)}");
 
             try
             {
-                var refs = GbxFileUtils.ReadRefs(bytes);
-                var targets = new List<string>();
-                foreach (var r in refs)
-                    if (Resolve(key, r.AncestorLevel, r.FilePath, tm).Target is { } t) targets.Add(t);
-                    else throw new InvalidOperationException($"reference outside the Items folder: {r.FilePath}");
-
-                var (item, _) = GbxFileUtils.SetDescription(bytes, OriginalPathMarker.Remove);
-                if (targets.Count > 0)
-                    item = GbxFileUtils.RewriteRefs(item, targets.Select(t => RelativeTo(Folder(original), t)).ToList());
-                Write(original, item);
-
-                // the item's files, as they are in the map
-                var queue = new Queue<string>(targets);
-                while (queue.Count > 0)
+                if (IsGbx(row.Entry))
                 {
-                    var path = queue.Dequeue();
-                    if (written.Contains(path) || result.Skipped.Contains(path)) continue;
-                    if (!zip.TryGetValue(path, out var dep))
+                    // references point at zip entries; send each to its target's original place, relative to this
+                    // file's original folder. Unchanged when nothing involved moved.
+                    var refs = GbxFileUtils.ReadRefs(bytes);
+                    var newRefs = new List<string>();
+                    foreach (var r in refs)
                     {
-                        result.Problems.Add($"Items\\{ToRef(path)} (used by {FileName(original)}) is not in the map (probably removed by an editor save).");
-                        written.Add(path);
-                        continue;
+                        var target = Resolve(row.Entry, r.AncestorLevel, r.FilePath, tm).Target
+                                     ?? throw new InvalidOperationException($"reference outside the Items folder: {r.FilePath}");
+                        newRefs.Add(RelativeTo(Folder(row.Original), OriginalOf(target)));
                     }
-                    Write(path, dep);
-                    if (IsGbx(path))
-                        foreach (var r in GbxFileUtils.ReadRefs(dep))
-                            if (Resolve(path, r.AncestorLevel, r.FilePath, tm).Target is { } t) queue.Enqueue(t);
+                    if (refs.Where((r, i) => r.AncestorLevel != 0 || r.FilePath != newRefs[i]).Any())
+                        bytes = GbxFileUtils.RewriteRefs(bytes, newRefs);
+
+                    // items embedded before 3.0 carry an "[EmbedItems] ..." line in their Description: take it out
+                    if (IsItem(row.Entry) && OriginalPathMarker.Read(GbxFileUtils.ReadDescription(bytes)) is not null)
+                        (bytes, _) = GbxFileUtils.SetDescription(bytes, OriginalPathMarker.Remove);
                 }
+                Write(row.Original, bytes);
             }
-            catch (Exception ex) { result.Problems.Add($"{key}: {ex.Message}"); }
+            catch (Exception ex) { result.Problems.Add($"{row.Entry}: {ex.Message}"); }
         }
 
-        log($"Extracted {ours} item(s): {result.Written.Count} file(s) written, {result.Skipped.Count} skipped because they already exist.");
+        int items = rows.Values.Count(r => IsItem(r.Original));
+        log($"Extracted {items} item(s): {result.Written.Count} file(s) written, {result.Skipped.Count} skipped because they already exist.");
         foreach (var s in result.Skipped) log("  skipped (exists): Items\\" + ToRef(s));
         foreach (var p in result.Problems) log("  ! " + p);
         return result;
@@ -107,7 +89,6 @@ public static class Extractor
             }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, bytes);
-            written.Add(rel);
             result.Written.Add(rel);
         }
     }

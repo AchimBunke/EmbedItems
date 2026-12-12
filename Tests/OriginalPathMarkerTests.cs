@@ -5,22 +5,11 @@ namespace EmbedItems.Tests;
 public class OriginalPathMarkerTests
 {
     [Fact]
-    public void Apply_keeps_the_existing_description_and_Read_finds_the_marker()
+    public void Read_finds_the_marker()
     {
-        var d = OriginalPathMarker.Apply("My tree", "Testing/Trees/Tree.Item.Gbx", "abc123");
-        Assert.Equal("My tree\n[EmbedItems] Items\\Testing\\Trees\\Tree.Item.Gbx #abc123", d);
-
-        var info = OriginalPathMarker.Read(d);
+        var info = OriginalPathMarker.Read("My tree\n[EmbedItems] Items\\Testing\\Trees\\Tree.Item.Gbx #abc123");
         Assert.Equal("Testing/Trees/Tree.Item.Gbx", info!.OriginalPath);
         Assert.Equal("abc123", info.Hash);
-    }
-
-    [Fact]
-    public void Apply_replaces_an_old_marker()
-    {
-        var once = OriginalPathMarker.Apply("x", "A/Old.Item.Gbx", "1");
-        var twice = OriginalPathMarker.Apply(once, "A/New.Item.Gbx", "2");
-        Assert.Equal("x\n[EmbedItems] Items\\A\\New.Item.Gbx #2", twice);
     }
 
     [Theory]

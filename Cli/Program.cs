@@ -161,9 +161,10 @@ static void PrintHelp() => Console.WriteLine("""
     --filter <list>         comma separated: not-embedded, missing, outdated, all (default: all)
     --tm <folder>           your Trackmania folder (the one containing Items\), if auto-detection fails
 
-    What embedding does: items that use extra files (textures, meshes, ...) are copied into the map's
-    Items root as "<name>_<id>.Item.Gbx", together with those files at their usual paths. Their original
-    path is stored in the item's description, so they can be updated or extracted later.
+    What embedding does: items are copied into the map with every file they use (textures, meshes, ...).
+    A file that uses files above its own folder moves to the map's Items root as "<name>_<id>.<ext>"
+    (and the files using it follow); all others keep their paths. Where each file came from is stored
+    in the map's metadata, so items can be updated or extracted to their original place later.
     Validate the map BEFORE embedding, and don't save the embedded map in the editor (the game removes
     the extra files again; embed it once more if you did).
     """);

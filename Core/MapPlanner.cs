@@ -8,21 +8,24 @@ namespace EmbedItems.Core;
 /// <summary>
 /// Works out what embedding a map would do, without changing anything (this is also the "scan").
 ///
-/// How embedded items have to look, found by in-game tests:
+/// How embedded files have to look, found by in-game tests:
 ///   - An embedded file only loads files BELOW its own folder in the map. "..\", ancestor levels, absolute paths
 ///     and "ContentLoaded\" references all fail. A missing .Gbx dependency makes the item disappear; a missing
 ///     texture only makes it black.
-///   - So an item that uses files elsewhere in the Items folder is moved to the Items ROOT (name + postfix),
-///     where every file in the Items folder is below it. Its files keep their paths, so items share them.
-///   - Dependencies (Texture.Gbx, ...) can't be moved without losing their original path, so one that points
-///     above its own folder makes the item impossible to embed.
+///   - So every file (item or dependency, same rule) that references something above its own folder is moved to
+///     the Items ROOT ("name_hash.ext"), where every file in the Items folder is below it. Files that reference a
+///     moved file move too (FilePlacer). Files that don't need to move keep their paths, so items share them.
+///   - Where each file came from is recorded in the map's metadata (EmbedTable, one row per zip entry), so Extract
+///     can rebuild the original folders and a scan can tell what changed on disk or went missing. Maps embedded
+///     before 3.0 have a "[EmbedItems]" line in each item's Description instead; those are read as rows.
 ///   - The item's author must never change: an item whose author was edited after it was built doesn't show in
 ///     play mode. Placed objects get the item's author instead.
 ///   - Saving a map in the editor drops the extra files and rewrites the references to "ContentLoaded\Items\...".
-///     Embedding again restores them.
+///     The metadata stays, so embedding again knows which files are missing and restores them.
 ///   - Custom materials name textures by plain strings (UserTextures / BaseTexture), relative to Documents\Trackmania
 ///     ("Items\X\t.dds"), not by references. The game never embeds those files. Static items find them in the map
 ///     at that path (in play mode only there); moving items (prefabs) only ever look in the Items folder on disk.
+///     Those paths don't depend on where the file sits, so they never make a file move.
 /// </summary>
 public static class MapPlanner
 {
@@ -40,7 +43,8 @@ public static class MapPlanner
             Reembed = options.ReembedAll && map.EmbeddedZipData is { Length: > 0 },
             Gbx = gbx,
         };
-        var ctx = new Context(tm, ReadZip(map), options);
+        var zip = ReadZip(map);
+        var ctx = new Context(tm, zip, EmbedTable.Read(map, zip, tm), options);
 
         // one plan per original item; an original and its embedded copy placed in the same map share it
         var byOriginal = new Dictionary<string, ItemPlan>(StringComparer.OrdinalIgnoreCase);
@@ -63,11 +67,16 @@ public static class MapPlanner
             item.PlacedCount += group.Count();
         }
 
-        // files an older version of an embedded item used, that nothing uses anymore
+        // files EmbedItems wrote earlier (rows of the table) that nothing uses anymore: an older version of an
+        // item, or an item that is no longer placed
         var stillNeeded = new HashSet<string>(plan.Items.SelectMany(i => i.NeededFiles).Concat(ctx.UsedByOthers), StringComparer.OrdinalIgnoreCase);
-        foreach (var old in plan.Items.SelectMany(i => i.OldFiles))
-            if (!stillNeeded.Contains(old) && ctx.Zip.ContainsKey(old))
-                plan.StaleFiles.Add(old);
+        foreach (var row in ctx.OldRows.Values)
+            if (!stillNeeded.Contains(row.Entry) && ctx.Zip.ContainsKey(row.Entry))
+                plan.StaleFiles.Add(row.Entry);
+
+        // the table written with the map: one row per file the items need (a shared file once)
+        foreach (var row in plan.Items.SelectMany(i => i.Rows))
+            plan.Rows.TryAdd(row.Entry, row);
 
         if (!plan.Validated)
             plan.Warnings.Add("The map is not validated (no author time). Validate it in the editor BEFORE embedding: " +
@@ -79,7 +88,7 @@ public static class MapPlanner
     }
 
     /// <summary>Files of the map's embedded zip, by Items-relative path.</summary>
-    static Dictionary<string, byte[]> ReadZip(CGameCtnChallenge map)
+    internal static Dictionary<string, byte[]> ReadZip(CGameCtnChallenge map)
     {
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         if (map.EmbeddedZipData is not { Length: > 0 } data) return files;
@@ -96,16 +105,32 @@ public static class MapPlanner
         return files;
     }
 
-    sealed class Context(TrackmaniaFolder tm, Dictionary<string, byte[]> zip, EmbedOptions options)
+    sealed class Context
     {
-        public TrackmaniaFolder Tm { get; } = tm;
-        public Dictionary<string, byte[]> Zip { get; } = zip;
-        public EmbedOptions Options { get; } = options;
+        public TrackmaniaFolder Tm { get; }
+        public Dictionary<string, byte[]> Zip { get; }
+        public EmbedOptions Options { get; }
+
+        /// <summary>The map's EmbedTable as it is before embedding, by zip entry.</summary>
+        public Dictionary<string, EmbedTable.Row> OldRows { get; }
+
+        public FilePlacer Placer { get; }
 
         /// <summary>Files referenced by items that are embedded by someone else (never removed).</summary>
         public HashSet<string> UsedByOthers { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         readonly Dictionary<string, byte[]?> diskCache = new(StringComparer.OrdinalIgnoreCase);
+
+        public Context(TrackmaniaFolder tm, Dictionary<string, byte[]> zip, Dictionary<string, EmbedTable.Row> oldRows, EmbedOptions options)
+        {
+            Tm = tm;
+            Zip = zip;
+            OldRows = oldRows;
+            Options = options;
+            var movedBefore = new HashSet<string>(oldRows.Values.Where(r => r.Moved).Select(r => r.Original), StringComparer.OrdinalIgnoreCase);
+            // a file missing on disk but in the map at its own path is taken from there (as before 3.0)
+            Placer = new FilePlacer(tm, p => Disk(p) ?? FromZip(p), p => Disk(p) is not null || FromZip(p) is not null, movedBefore.Contains);
+        }
 
         public byte[]? Disk(string rel)
         {
@@ -122,23 +147,24 @@ public static class MapPlanner
 
     static ItemPlan PlanPlaced(string placedId, Context ctx)
     {
+        if (ctx.OldRows.TryGetValue(placedId, out var row))
+            return PlanOurs(row, ctx);
+
         if (ctx.FromZip(placedId) is { } zipBytes)
         {
-            if (ReadMarker(zipBytes) is { } marker)
-                return PlanOurs(placedId, zipBytes, marker, ctx);
-
             // Embedded by the game or another tool. The game embeds items that use files without those files
             // (it only stores "ContentLoaded\..." references, and ignores the textures named by custom materials),
             // so such an item is broken for other players. If the original is still in the Items folder, embed it
             // properly instead.
             var refs = TryReadRefs(zipBytes);
-            var textures = MaterialFiles(zipBytes, ctx, out _);
+            var textures = ctx.Placer.MaterialFiles(zipBytes, out _);
             if ((refs.Count > 0 || textures.Count > 0) && ctx.Disk(placedId) is not null)
             {
                 var fixedPlan = PlanFromDisk(placedId, ctx, ours: null);
                 if (fixedPlan.State == ItemState.WillEmbed)
                 {
-                    fixedPlan.OldZipKey = placedId;
+                    if (!placedId.Equals(fixedPlan.EmbeddedName, StringComparison.OrdinalIgnoreCase))
+                        fixedPlan.OldZipKey = placedId;
                     fixedPlan.Notes.Add("It was embedded by the game without its files (broken for other players); it is embedded again properly.");
                 }
                 return fixedPlan;
@@ -156,287 +182,233 @@ public static class MapPlanner
         {
             // The original placed again in a map that already has its embedded copy (e.g. the embedded map was
             // edited and the item placed from the item browser): treat it like that copy.
-            var name = EmbeddedName(placedId);
-            if (ctx.FromZip(name) is { } copy && ReadMarker(copy) is { } m && m.OriginalPath.Equals(placedId, StringComparison.OrdinalIgnoreCase))
-                return PlanOurs(name, copy, m, ctx);
+            var copy = ctx.OldRows.Values.FirstOrDefault(r => IsItem(r.Entry) && r.Original.Equals(placedId, StringComparison.OrdinalIgnoreCase));
+            if (copy is not null)
+                return PlanOurs(copy, ctx);
             return PlanFromDisk(placedId, ctx, ours: null);
         }
 
         return Simple(placedId, ItemState.NotFound, "not embedded and not in your Items folder (stock item or missing file), left unchanged.");
     }
 
-    record Ours(string ZipKey, byte[] Bytes, OriginalPathMarker.Info Marker);
-
-    /// <summary>An item EmbedItems embedded before (found by the marker in its Description).</summary>
-    static ItemPlan PlanOurs(string zipKey, byte[] zipBytes, OriginalPathMarker.Info marker, Context ctx)
+    /// <summary>An item EmbedItems embedded before (it has a row in the map's EmbedTable).</summary>
+    static ItemPlan PlanOurs(EmbedTable.Row row, Context ctx)
     {
-        var ours = new Ours(zipKey, zipBytes, marker);
-        bool onDisk = ctx.Disk(marker.OriginalPath) is not null;
+        bool onDisk = ctx.Disk(row.Original) is not null;
 
         if (ctx.Options.OverwriteFromDisk && onDisk)
         {
-            var fromDisk = PlanFromDisk(marker.OriginalPath, ctx, ours);
+            var fromDisk = PlanFromDisk(row.Original, ctx, row);
             if (fromDisk.State != ItemState.CannotEmbed)
                 return fromDisk;
 
-            var kept = PlanRestore(ours, ctx);
+            var kept = PlanKeep(row, ctx);
             kept.Notes.Insert(0, $"The version in your Items folder can't be embedded ({fromDisk.Summary}). The embedded version is kept.");
             return kept;
         }
 
-        var restore = PlanRestore(ours, ctx);
+        var restore = PlanKeep(row, ctx);
         if (!onDisk)
-            restore.Notes.Insert(0, $"The original (Items\\{ToRef(marker.OriginalPath)}) is not in your Items folder; the embedded version is kept.");
+            restore.Notes.Insert(0, $"The original (Items\\{ToRef(row.Original)}) is not in your Items folder; the embedded version is kept.");
         return restore;
     }
 
-    /// <summary>Embed (or re-embed) the item from the Items folder, moved to the Items root.</summary>
-    static ItemPlan PlanFromDisk(string originalPath, Context ctx, Ours? ours)
+    enum FileStatus { Current, Missing, RefsBroken, Changed }
+
+    /// <summary>Embed (or re-embed) the item and everything it uses from the Items folder.</summary>
+    static ItemPlan PlanFromDisk(string originalPath, Context ctx, EmbedTable.Row? ours)
     {
-        var bytes = ctx.Disk(originalPath)!;
-        var plan = new ItemPlan { OriginalPath = originalPath, EmbeddedName = EmbeddedName(originalPath) };
-        if (ours is not null) CollectOldFiles(ours, ctx, plan);
+        var plan = new ItemPlan { OriginalPath = originalPath };
+        var files = ctx.Placer.Closure(originalPath, plan.Notes, out var error);
+        if (files is null) return Fail(plan, error!);
 
-        List<GbxFileUtils.Ref> refs;
-        try { refs = GbxFileUtils.ReadRefs(bytes); }
+        var item = files[0];
+        plan.EmbeddedName = item.Entry;
+        plan.FileCount = files.Count - 1;
+        try { plan.Ident = GbxFileUtils.ReadIdent(item.Bytes!); }
         catch (Exception ex) { return Fail(plan, $"Can't read the item file: {ex.Message}"); }
-
-        // textures named by custom materials (plain strings, not references); their paths don't depend on where the
-        // item sits, so they stay as they are when the item moves to the Items root
-        var materialFiles = MaterialFiles(bytes, ctx, out bool isPrefab);
-        if (refs.Count == 0 && materialFiles.Count == 0 && ours is null)
-        {
-            // the item isn't in the map (PlanPlaced checks that first): add it as it is, at its own path, so placed
-            // objects need no change. No marker, so later runs see it like an item the game embedded.
-            plan.EmbeddedName = null;
-            plan.FilesToWrite[originalPath] = bytes;
-            plan.State = ItemState.WillAddUnchanged;
-            plan.Summary = "uses no extra files, will be added to the map unchanged.";
-            return plan;
-        }
-
-        // every reference, relative to where the item is on disk
-        var targets = new List<string>();
-        foreach (var r in refs)
-        {
-            if (Resolve(originalPath, r.AncestorLevel, r.FilePath, ctx.Tm).Target is not { } t)
-                return Fail(plan, $"It uses a file outside the Items folder ({r.FilePath}).");
-            targets.Add(t);
-        }
-
-        var rewritten = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!CollectFiles([.. targets, .. materialFiles], preferZip: false, ctx, plan, rewritten))
-            return plan;
-        if (isPrefab && materialFiles.Count > 0)
+        if (item.IsPrefab && item.Materials.Count > 0)
             plan.Notes.Add(PrefabTextureNote);
 
-        string diskHash = GbxFileUtils.Hash(bytes);
-        if (ours is not null && IsUpToDate(ours, diskHash, plan, rewritten, ctx))
+        bool changed = false;
+        foreach (var f in files)
         {
-            plan.EmbeddedName = ours.ZipKey;
-            plan.Ident = GbxFileUtils.ReadIdent(ours.Bytes);
-            plan.FilesToWrite.Clear();
-            plan.State = ItemState.UpToDate;
-            plan.Summary = $"embedded as {ours.ZipKey}, up to date.";
-            return plan;
+            plan.NeededFiles.Add(f.Entry);
+            plan.Rows.Add(new EmbedTable.Row(f.Entry, f.Original, f.Hash));
+            var status = Status(f, ctx);
+            if (status == FileStatus.Current) continue;
+            changed |= status == FileStatus.Changed;
+            plan.FilesToWrite[f.Entry] = f.Bytes!;
         }
+        NoteFiles(plan, files);
 
-        try
+        if (ours is null)
         {
-            var (item, ident) = GbxFileUtils.SetDescription(bytes, d => OriginalPathMarker.Apply(d, originalPath, diskHash));
-            // the item now sits in the Items root, so each reference is simply the file's Items-relative path
-            plan.ItemBytes = targets.Count > 0 ? GbxFileUtils.RewriteRefs(item, targets.Select(ToRef).ToList()) : item;
-            plan.Ident = ident;
+            if (files.Count == 1 && !item.Moved && !item.RefsRewritten)
+            {
+                plan.State = ItemState.WillAddUnchanged;
+                plan.Summary = "uses no extra files, will be added to the map unchanged.";
+            }
+            else
+            {
+                plan.State = ItemState.WillEmbed;
+                plan.Summary = $"will be embedded as {ToRef(plan.EmbeddedName)} with {plan.FileCount} file(s).";
+            }
         }
-        catch (Exception ex) { return Fail(plan, $"Can't rewrite the item file: {ex.Message}"); }
-
-        if (ours is not null && !ours.ZipKey.Equals(plan.EmbeddedName, StringComparison.OrdinalIgnoreCase))
-            plan.OldZipKey = ours.ZipKey;
-
-        NoteRewritten(plan, rewritten);
-        plan.State = ours is null ? ItemState.WillEmbed : ItemState.WillUpdate;
-        plan.Summary = ours is null
-            ? $"will be embedded as {plan.EmbeddedName} with {plan.FileCount} file(s)."
-            : $"changed in your Items folder, the embedded copy {plan.EmbeddedName} will be updated.";
-        return plan;
-    }
-
-    /// <summary>Keep the embedded item, but put back missing files and fix references the editor rewrote.</summary>
-    static ItemPlan PlanRestore(Ours ours, Context ctx)
-    {
-        var plan = new ItemPlan { OriginalPath = ours.Marker.OriginalPath, EmbeddedName = ours.ZipKey };
-        CollectOldFiles(ours, ctx, plan);
-
-        List<GbxFileUtils.Ref> refs;
-        try
-        {
-            refs = GbxFileUtils.ReadRefs(ours.Bytes);
-            plan.Ident = GbxFileUtils.ReadIdent(ours.Bytes);
-        }
-        catch (Exception ex) { return Fail(plan, $"Can't read the embedded item: {ex.Message}"); }
-
-        var targets = new List<string>();
-        bool refsOk = true;
-        foreach (var r in refs)
-        {
-            var (t, canonical) = Resolve(ours.ZipKey, r.AncestorLevel, r.FilePath, ctx.Tm);
-            if (t is null) return Fail(plan, $"The embedded item uses a file outside the Items folder ({r.FilePath}).");
-            targets.Add(t);
-            refsOk &= canonical;
-        }
-
-        var rewritten = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!CollectFiles([.. targets, .. MaterialFiles(ours.Bytes, ctx, out _)], preferZip: true, ctx, plan, rewritten))
-            return plan;
-
-        if (!refsOk)
-        {
-            try { plan.ItemBytes = GbxFileUtils.RewriteRefs(ours.Bytes, targets.Select(ToRef).ToList()); }
-            catch (Exception ex) { return Fail(plan, $"Can't fix the references of the embedded item: {ex.Message}"); }
-        }
-
-        if (plan.ItemBytes is null && plan.FilesToWrite.Count == 0)
+        else if (plan.FilesToWrite.Count == 0)
         {
             plan.State = ItemState.UpToDate;
-            plan.Summary = $"embedded as {ours.ZipKey}, complete.";
+            plan.Summary = $"embedded as {ToRef(plan.EmbeddedName)}, up to date.";
+        }
+        else if (changed)
+        {
+            plan.State = ItemState.WillUpdate;
+            plan.Summary = $"changed in your Items folder, the embedded copy {ToRef(plan.EmbeddedName)} will be updated.";
         }
         else
         {
-            NoteRewritten(plan, rewritten);
             plan.State = ItemState.WillRestoreFiles;
-            plan.Summary = $"embedded as {ours.ZipKey}, but {plan.FilesToWrite.Count} file(s) are missing (map saved in the editor?); they will be added again.";
+            plan.Summary = $"embedded as {ToRef(plan.EmbeddedName)}, but {plan.FilesToWrite.Count} file(s) are missing (map saved in the editor?); they will be added again.";
         }
         return plan;
     }
 
     /// <summary>
-    /// Collects every file the item needs, recursively, into plan.NeededFiles / plan.FilesToWrite.
-    /// Returns false (plan marked CannotEmbed) when a dependency can't work embedded.
+    /// How the map's copy of a disk file compares. The table's hash says whether the map was built from this disk
+    /// version. Rows without a hash (maps embedded before 3.0) and files without a row are compared by content
+    /// instead; rewritten ones can't be (GBX.NET's output contains a timestamp), so for those being present counts.
     /// </summary>
-    static bool CollectFiles(List<string> start, bool preferZip, Context ctx, ItemPlan plan, HashSet<string> rewritten)
+    static FileStatus Status(PlacedFile f, Context ctx)
     {
-        var queue = new Queue<string>(start);
-        while (queue.Count > 0)
+        var inZip = ctx.FromZip(f.Entry);
+        var row = ctx.OldRows.GetValueOrDefault(f.Entry);
+        if (row is { Hash.Length: > 0 })
         {
-            var path = queue.Dequeue();
-            if (!plan.NeededFiles.Add(path)) continue;
-
-            var inZip = ctx.FromZip(path);
-            var bytes = preferZip ? inZip ?? ctx.Disk(path) : ctx.Disk(path) ?? inZip;
-            if (bytes is null)
-            {
-                if (IsGbx(path))
-                {
-                    Fail(plan, $"It needs Items\\{ToRef(path)}, which is neither in the map nor in your Items folder. The game would drop the item.");
-                    return false;
-                }
-                plan.Notes.Add($"Items\\{ToRef(path)} is missing (neither in the map nor in your Items folder); that texture will show black.");
-                continue;
-            }
-
-            if (IsGbx(path))
-            {
-                List<GbxFileUtils.Ref> refs;
-                try { refs = GbxFileUtils.ReadRefs(bytes); }
-                catch (Exception ex)
-                {
-                    plan.Notes.Add($"Can't read the references of Items\\{ToRef(path)} ({ex.Message}); embedded as it is.");
-                    refs = [];
-                }
-
-                var folder = Folder(path);
-                var newPaths = new List<string>();
-                bool rewrite = false;
-                foreach (var r in refs)
-                {
-                    var (t, canonical) = Resolve(path, r.AncestorLevel, r.FilePath, ctx.Tm);
-                    if (t is null)
-                    {
-                        Fail(plan, $"Items\\{ToRef(path)} uses a file outside the Items folder ({r.FilePath}).");
-                        return false;
-                    }
-                    if (!IsBelow(t, folder))
-                    {
-                        Fail(plan, $"Items\\{ToRef(path)} references {r.FilePath}, which is above its own folder. In a map the game only " +
-                                   "loads files below each file's folder, so this item can't be embedded. Fix that reference " +
-                                   "(e.g. keep the file it uses next to it or in a subfolder).");
-                        return false;
-                    }
-                    rewrite |= !canonical;
-                    newPaths.Add(RelativeTo(folder, t));
-                    queue.Enqueue(t);
-                }
-
-                // e.g. an absolute "H:\...\Items\Tex\Image\x.dds": same file, written as "Image\x.dds"
-                if (rewrite)
-                {
-                    bytes = GbxFileUtils.RewriteRefs(bytes, newPaths);
-                    rewritten.Add(path);
-                }
-
-                // a mesh or material in its own file can name textures too
-                foreach (var t in MaterialFiles(bytes, ctx, out _))
-                    queue.Enqueue(t);
-            }
-
-            plan.FileCount++;
-            // the map holds Gbx files uncompressed (see Embedder), the disk usually LZO-compressed: compare both forms
-            bool unchangedInMap = inZip is not null && !rewritten.Contains(path) &&
-                                  (bytes.AsSpan().SequenceEqual(inZip) || IsGbx(path) && GbxFileUtils.Uncompressed(bytes).AsSpan().SequenceEqual(inZip));
-            if (!unchangedInMap)
-                plan.FilesToWrite[path] = bytes;
+            if (row.Hash != f.Hash || !row.Original.Equals(f.Original, StringComparison.OrdinalIgnoreCase)) return FileStatus.Changed;
         }
-        return true;
+        else if (inZip is null) return row is null ? FileStatus.Changed : FileStatus.Missing;
+        // the map holds Gbx files uncompressed (see Embedder), the disk usually LZO-compressed: compare both forms
+        else if (!f.RefsRewritten && !f.Bytes.AsSpan().SequenceEqual(inZip) &&
+                 !(IsGbx(f.Entry) && GbxFileUtils.Uncompressed(f.Bytes!).AsSpan().SequenceEqual(inZip)))
+            return FileStatus.Changed;
+
+        if (inZip is null) return FileStatus.Missing;
+        return IsGbx(f.Entry) && !RefsCanonical(f.Entry, inZip, ctx) ? FileStatus.RefsBroken : FileStatus.Current;
+    }
+
+    /// <summary>Every reference of the map entry is a plain path down from its folder (the editor rewrites them to "ContentLoaded\...").</summary>
+    static bool RefsCanonical(string entry, byte[] bytes, Context ctx)
+    {
+        try { return GbxFileUtils.ReadRefs(bytes).All(r => Resolve(entry, r.AncestorLevel, r.FilePath, ctx.Tm) is { Target: not null, Canonical: true }); }
+        catch { return true; }   // unreadable: nothing we could fix
     }
 
     /// <summary>
-    /// The embedded copy matches the disk version: same disk file (hash in the marker), references not touched
-    /// by the editor, and every file present. Rewritten dependencies can't be compared byte by byte (GBX.NET's
-    /// output contains a timestamp), so for those being present counts.
+    /// Keep the embedded item and its files as they are in the map, but put back missing files (rebuilt from the
+    /// Items folder at the place the table records) and fix references the editor rewrote.
     /// </summary>
-    static bool IsUpToDate(Ours ours, string diskHash, ItemPlan plan, HashSet<string> rewritten, Context ctx)
+    static ItemPlan PlanKeep(EmbedTable.Row row, Context ctx)
     {
-        if (ours.Marker.Hash != diskHash) return false;
-        try
-        {
-            foreach (var r in GbxFileUtils.ReadRefs(ours.Bytes))
-                if (!Resolve(ours.ZipKey, r.AncestorLevel, r.FilePath, ctx.Tm).Canonical) return false;
-        }
-        catch { return false; }
-        return plan.FilesToWrite.Keys.All(f => rewritten.Contains(f) && ctx.Zip.ContainsKey(f));
-    }
-
-    /// <summary>Files the currently embedded version uses (to find files that become unused).</summary>
-    static void CollectOldFiles(Ours ours, Context ctx, ItemPlan plan)
-    {
-        var queue = new Queue<(string Owner, byte[] Bytes)>();
-        queue.Enqueue((ours.ZipKey, ours.Bytes));
+        var plan = new ItemPlan { OriginalPath = row.Original, EmbeddedName = row.Entry };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>([row.Entry]);
         while (queue.Count > 0)
         {
-            var (owner, bytes) = queue.Dequeue();
-            foreach (var t in MaterialFiles(bytes, ctx, out _))
-                plan.OldFiles.Add(t);
-            List<GbxFileUtils.Ref> refs;
-            try { refs = GbxFileUtils.ReadRefs(bytes); }
-            catch { continue; }
-            foreach (var r in refs)
+            var entry = queue.Dequeue();
+            if (!seen.Add(entry)) continue;
+            bool isItem = entry.Equals(row.Entry, StringComparison.OrdinalIgnoreCase);
+            var targets = new List<string>();
+
+            if (ctx.FromZip(entry) is not { } bytes)
             {
-                if (Resolve(owner, r.AncestorLevel, r.FilePath, ctx.Tm).Target is not { } t || !plan.OldFiles.Add(t)) continue;
-                if (IsGbx(t) && ctx.FromZip(t) is { } dep) queue.Enqueue((t, dep));
+                // dropped by an editor save: rebuild it from its original on disk (files without a row never moved)
+                var original = ctx.OldRows.GetValueOrDefault(entry)?.Original ?? entry;
+                var f = ctx.Placer.Get(original);
+                if (f.Error is not null) return Protect(Fail(plan, f.Error), row, ctx);
+                plan.Notes.AddRange(f.Notes);
+                if (f.Bytes is null) continue;
+                if (!f.Entry.Equals(entry, StringComparison.OrdinalIgnoreCase))
+                    return Protect(Fail(plan, $"Items\\{ToRef(entry)} is missing in the map, and the version of Items\\{ToRef(original)} in your Items folder " +
+                                              "now goes to a different place in the map. Embed it with updating from the Items folder turned on."), row, ctx);
+                plan.FilesToWrite[entry] = f.Bytes;
+                plan.Rows.Add(new EmbedTable.Row(entry, original, f.Hash));
+                targets.AddRange(f.Targets.Select(t => ctx.Placer.Get(t).Entry));
+                targets.AddRange(f.Materials);
+                bytes = f.Bytes;
             }
+            else
+            {
+                if (IsGbx(entry))
+                {
+                    List<GbxFileUtils.Ref> refs;
+                    try { refs = GbxFileUtils.ReadRefs(bytes); }
+                    catch (Exception ex)
+                    {
+                        if (isItem) return Protect(Fail(plan, $"Can't read the embedded item: {ex.Message}"), row, ctx);
+                        plan.Notes.Add($"Can't read the references of Items\\{ToRef(entry)} ({ex.Message}); kept as it is.");
+                        refs = [];
+                    }
+                    bool canonical = true;
+                    foreach (var r in refs)
+                    {
+                        var (t, c) = Resolve(entry, r.AncestorLevel, r.FilePath, ctx.Tm);
+                        if (t is null) return Protect(Fail(plan, $"Items\\{ToRef(entry)} in the map uses a file outside the Items folder ({r.FilePath})."), row, ctx);
+                        targets.Add(t);
+                        canonical &= c;
+                    }
+                    if (!canonical)
+                    {
+                        try { plan.FilesToWrite[entry] = GbxFileUtils.RewriteRefs(bytes, targets.Select(t => RelativeTo(Folder(entry), t)).ToList()); }
+                        catch (Exception ex) { return Protect(Fail(plan, $"Can't fix the references of Items\\{ToRef(entry)}: {ex.Message}"), row, ctx); }
+                    }
+                    targets.AddRange(ctx.Placer.MaterialFiles(bytes, out _));
+                }
+                plan.Rows.Add(ctx.OldRows.GetValueOrDefault(entry) ?? new EmbedTable.Row(entry, entry, ""));
+            }
+
+            if (isItem)
+            {
+                try { plan.Ident = GbxFileUtils.ReadIdent(bytes); }
+                catch (Exception ex) { return Protect(Fail(plan, $"Can't read the embedded item: {ex.Message}"), row, ctx); }
+            }
+            else plan.FileCount++;
+            plan.NeededFiles.Add(entry);
+            foreach (var t in targets) queue.Enqueue(t);
         }
+
+        if (plan.FilesToWrite.Count == 0)
+        {
+            plan.State = ItemState.UpToDate;
+            plan.Summary = $"embedded as {ToRef(row.Entry)}, complete.";
+        }
+        else
+        {
+            plan.State = ItemState.WillRestoreFiles;
+            plan.Summary = $"embedded as {ToRef(row.Entry)}, but {plan.FilesToWrite.Count} file(s) are missing (map saved in the editor?); they will be added again.";
+        }
+        return plan;
     }
 
-    static void NoteRewritten(ItemPlan plan, HashSet<string> rewritten)
+    /// <summary>An item of ours that can't be handled now: keep its files and rows as they are in the map.</summary>
+    static ItemPlan Protect(ItemPlan plan, EmbedTable.Row row, Context ctx)
     {
-        foreach (var path in rewritten.Where(plan.FilesToWrite.ContainsKey))
-            plan.Notes.Add($"Items\\{ToRef(path)} used absolute or indirect paths; in the map they become plain relative paths.");
+        foreach (var entry in EmbedTable.ZipClosure(row.Entry, ctx.Zip, ctx.Tm))
+        {
+            plan.NeededFiles.Add(entry);
+            if (ctx.OldRows.TryGetValue(entry, out var r)) plan.Rows.Add(r);
+        }
+        return plan;
     }
 
-    static OriginalPathMarker.Info? ReadMarker(byte[] item)
+    static void NoteFiles(ItemPlan plan, List<PlacedFile> files)
     {
-        try { return OriginalPathMarker.Read(GbxFileUtils.ReadDescription(item)); }
-        catch { return null; }   // not readable as an item: treat it as someone else's
+        foreach (var f in files.Where(f => plan.FilesToWrite.ContainsKey(f.Entry)))
+        {
+            if (f.Moved && !IsItem(f.Original))
+                plan.Notes.Add($"Items\\{ToRef(f.Original)} uses files above its folder; in the map it goes to Items\\{ToRef(f.Entry)}.");
+            else if (f.HadIndirectRefs)
+                plan.Notes.Add($"Items\\{ToRef(f.Original)} used absolute or indirect paths; in the map they become plain relative paths.");
+        }
     }
 
     static List<GbxFileUtils.Ref> TryReadRefs(byte[] bytes)
@@ -449,35 +421,6 @@ public static class MapPlanner
         "It's a moving item (prefab): those never read textures from the map, only from the Items folder (in-game tests). " +
         "Its own textures only show for players who have them at the same path; for shared maps use game textures.";
 
-    /// <summary>
-    /// Items-relative texture files named by the custom materials of a Gbx file (see GbxFileUtils.ReadMaterialTextures).
-    /// Game textures are skipped (they come from the game data). Optional BaseTexture candidates only count when the
-    /// file exists on disk or in the map.
-    /// </summary>
-    static List<string> MaterialFiles(byte[] gbx, Context ctx, out bool isPrefab)
-    {
-        isPrefab = false;
-        GbxFileUtils.MaterialTextures textures;
-        try { textures = GbxFileUtils.ReadMaterialTextures(gbx); }
-        catch { return []; }   // not readable as item / mesh / material: nothing to add
-        isPrefab = textures.IsPrefab;
-
-        var files = new List<string>();
-        foreach (var p in textures.Required)
-            if (MaterialTextureTarget(p) is { } t) files.Add(t);
-        foreach (var p in textures.Optional)
-            if (MaterialTextureTarget(p) is { } t && (ctx.Disk(t) is not null || ctx.FromZip(t) is not null)) files.Add(t);
-        return files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    /// <summary>"Testing/Trees/Tree.Item.Gbx" -> "Tree_3fa2c1d4.Item.Gbx" (postfix from the original path).</summary>
-    public static string EmbeddedName(string originalPath)
-    {
-        var name = FileName(originalPath);
-        var stem = name[..^".Item.Gbx".Length];
-        return $"{stem}_{GbxFileUtils.PathHash(originalPath)}.Item.Gbx";
-    }
-
     static ItemPlan Simple(string path, ItemState state, string summary) =>
         new() { OriginalPath = path, State = state, Summary = summary };
 
@@ -486,7 +429,8 @@ public static class MapPlanner
         plan.State = ItemState.CannotEmbed;
         plan.Summary = reason;
         plan.FilesToWrite.Clear();
-        plan.ItemBytes = null;
+        plan.NeededFiles.Clear();
+        plan.Rows.Clear();
         return plan;
     }
 }

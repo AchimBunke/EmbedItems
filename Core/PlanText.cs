@@ -45,9 +45,9 @@ public static class PlanText
     /// <summary>What embedding did to an item (only for items that changed).</summary>
     public static string Done(ItemPlan item) => item.State switch
     {
-        ItemState.WillEmbed => $"embedded as {item.EmbeddedName} with {item.FileCount} file(s)",
-        ItemState.WillUpdate => $"updated {item.EmbeddedName} from your Items folder",
-        ItemState.WillRestoreFiles => $"put back {item.FilesToWrite.Count} missing file(s) of {item.EmbeddedName}",
+        ItemState.WillEmbed => $"embedded as {PathUtils.ToRef(item.EmbeddedName ?? "")} with {item.FileCount} file(s)",
+        ItemState.WillUpdate => $"updated {PathUtils.ToRef(item.EmbeddedName ?? "")} from your Items folder",
+        ItemState.WillRestoreFiles => $"put back {item.FilesToWrite.Count} missing file(s) of {PathUtils.ToRef(item.EmbeddedName ?? "")}",
         ItemState.WillAddUnchanged => "added to the map unchanged",
         _ => item.Summary,
     };

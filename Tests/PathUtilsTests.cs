@@ -70,11 +70,11 @@ public class PathUtilsTests : IDisposable
         Assert.Equal(expected, PathUtils.MaterialTextureTarget(texture));
 
     [Fact]
-    public void EmbeddedName_is_stable_and_differs_per_folder()
+    public void MovedName_is_stable_and_differs_per_folder()
     {
-        var a = MapPlanner.EmbeddedName("A/Tree.Item.Gbx");
-        Assert.Equal(a, MapPlanner.EmbeddedName("a/Tree.Item.Gbx"));   // folder case doesn't matter (Windows paths)
-        Assert.NotEqual(a, MapPlanner.EmbeddedName("B/Tree.Item.Gbx"));
+        var a = FilePlacer.MovedName("A/Tree.Item.Gbx");
+        Assert.Equal(a, FilePlacer.MovedName("a/Tree.Item.Gbx"));   // folder case doesn't matter (Windows paths)
+        Assert.NotEqual(a, FilePlacer.MovedName("B/Tree.Item.Gbx"));
         Assert.Matches(@"^Tree_[0-9a-f]{8}\.Item\.Gbx$", a);
     }
 }
