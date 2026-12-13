@@ -59,6 +59,30 @@ public class MapPlannerTests : IDisposable
     }
 
     [Fact]
+    public void FilesOf_lists_the_item_first_then_its_files_planned_and_after_embedding()
+    {
+        WriteUpwardCase();
+        var mapPath = world.Map(Item);
+
+        var plan = world.Plan(mapPath);
+        var files = plan.FilesOf(Assert.Single(plan.Items));
+        Assert.Equal(MovedItem, files[0].Entry);
+        Assert.Equal(new[] { Tex, Dds, MovedItem, MovedPart }.Order(StringComparer.OrdinalIgnoreCase), files.Select(f => f.Entry).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.All(files, f => Assert.Equal(MapFileState.WillAdd, f.State));
+        Assert.Equal(Part, files.Single(f => f.Entry == MovedPart).Original);
+        Assert.Null(files.Single(f => f.Entry == Tex).Original);
+        Assert.Empty(plan.OtherFiles());
+
+        var output = world.Embed(mapPath);
+        var after = world.Plan(output);
+        var embedded = after.FilesOf(Assert.Single(after.Items));
+        Assert.Equal(4, embedded.Count);
+        Assert.All(embedded, f => Assert.Equal(MapFileState.InMap, f.State));
+        Assert.All(embedded, f => Assert.True(f.Size > 0));
+        Assert.Empty(after.OtherFiles());
+    }
+
+    [Fact]
     public void An_item_whose_files_are_all_below_it_keeps_its_path()
     {
         world.Write(Item, TestGbx.Item(@"_Shared\Lift.Prefab.Gbx"));

@@ -45,6 +45,30 @@ public enum ItemState
     CannotEmbed,
 }
 
+/// <summary>What happens to one file of the map's embedded zip (see MapPlan.FilesOf / OtherFiles).</summary>
+public enum MapFileState
+{
+    /// <summary>In the map and kept as it is.</summary>
+    InMap,
+    /// <summary>Not in the map yet; will be added.</summary>
+    WillAdd,
+    /// <summary>In the map; will be written again (newer version, or references fixed).</summary>
+    WillUpdate,
+    /// <summary>Needed but neither in the map nor written (e.g. files the game didn't embed with its items).</summary>
+    Missing,
+    /// <summary>In the map; will be removed (an older copy nobody uses anymore).</summary>
+    WillRemove,
+    /// <summary>In the map, but no placed item uses it; left alone.</summary>
+    Unused,
+}
+
+/// <summary>
+/// One file of the map's embedded zip. Entry is Items-relative; Original is where it came from in the Items folder
+/// (null = same as Entry or unknown). InItems false: an entry outside the zip's Items folder (e.g. Blocks\...),
+/// Entry is then its path in the zip.
+/// </summary>
+public sealed record MapFile(string Entry, string? Original, MapFileState State, long Size, bool InItems = true);
+
 /// <summary>What happens to one placed item model.</summary>
 public sealed class ItemPlan
 {
@@ -117,6 +141,59 @@ public sealed class MapPlan
     public bool Reembed { get; init; }
 
     public bool NeedsWork => Items.Any(i => i.Changes) || NeedsRedirect || StaleFiles.Count > 0 || Reembed;
+
+    /// <summary>Sizes of the files in the map's embedded zip as it is now, by entry.</summary>
+    internal Dictionary<string, long> ZipSizes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Zip entries outside its Items folder (EmbedItems never touches them), by path in the zip.</summary>
+    internal Dictionary<string, long> ZipOutsideItems { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The map's EmbedTable as it is now, by zip entry.</summary>
+    internal Dictionary<string, EmbedTable.Row> OldRows { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The files of the item in the map after embedding: the item itself first, then everything it uses (a file
+    /// shared by several items is listed with each), and the game's copy it replaces, if any.
+    /// </summary>
+    public List<MapFile> FilesOf(ItemPlan item)
+    {
+        var entries = item.NeededFiles.ToList();
+        if (entries.Count == 0 && ZipSizes.ContainsKey(item.OriginalPath)) entries.Add(item.OriginalPath);
+        var first = item.EmbeddedName ?? item.OriginalPath;
+        var files = entries
+            .OrderBy(e => e.Equals(first, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
+            .Select(e => FileOf(item, e))
+            .ToList();
+        if (item.OldZipKey is { } old && ZipSizes.TryGetValue(old, out var size))
+            files.Add(new MapFile(old, null, MapFileState.WillRemove, size));
+        return files;
+    }
+
+    /// <summary>Files in the map that no placed item uses: older copies that will be removed, and files of others (left alone, also those outside Items).</summary>
+    public List<MapFile> OtherFiles()
+    {
+        var claimed = new HashSet<string>(Items.SelectMany(i => FilesOf(i).Select(f => f.Entry)), StringComparer.OrdinalIgnoreCase);
+        return ZipSizes
+            .Where(z => !claimed.Contains(z.Key))
+            .OrderBy(z => z.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(z => new MapFile(z.Key, OriginalOf(OldRows.GetValueOrDefault(z.Key)),
+                                     StaleFiles.Contains(z.Key) ? MapFileState.WillRemove : MapFileState.Unused, z.Value))
+            .Concat(ZipOutsideItems.OrderBy(z => z.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(z => new MapFile(z.Key, null, MapFileState.Unused, z.Value, InItems: false)))
+            .ToList();
+    }
+
+    MapFile FileOf(ItemPlan item, string entry)
+    {
+        bool inMap = ZipSizes.TryGetValue(entry, out var size);
+        var row = item.Rows.FirstOrDefault(r => r.Entry.Equals(entry, StringComparison.OrdinalIgnoreCase)) ?? OldRows.GetValueOrDefault(entry);
+        if (item.FilesToWrite.TryGetValue(entry, out var bytes))
+            return new MapFile(entry, OriginalOf(row), inMap ? MapFileState.WillUpdate : MapFileState.WillAdd, bytes.Length);
+        return new MapFile(entry, OriginalOf(row), inMap ? MapFileState.InMap : MapFileState.Missing, inMap ? size : 0);
+    }
+
+    static string? OriginalOf(EmbedTable.Row? row) => row is { Moved: true } ? row.Original : null;
 
     public bool HasNotEmbedded => Items.Any(i => i.State is ItemState.WillEmbed or ItemState.WillAddUnchanged);
     public bool HasMissingFiles => Items.Any(i => i.State == ItemState.WillRestoreFiles);

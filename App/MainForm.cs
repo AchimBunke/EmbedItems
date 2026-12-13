@@ -25,6 +25,9 @@ sealed class MainForm : Form
     readonly TextBox mapName = new() { Dock = DockStyle.Fill, PlaceholderText = "unchanged" };
     readonly CheckBox embeddedSuffix = new() { Text = "Add \"(embedded)\"", Checked = true, AutoSize = true, Margin = new Padding(3, 6, 12, 3) };
     readonly ListView items = NewList(("Item (original path)", 360), ("State", 110), ("Placed", 55), ("What happens", 600));
+    readonly CheckBox showAllFiles = new() { Text = "Show all files", AutoSize = true, Margin = new Padding(9, 7, 3, 3) };
+    MapPlan? shownPlan;
+    TrackmaniaFolder? shownTm;
     readonly CheckBox overwriteOnExtract = new() { Text = "Overwrite existing files when extracting", AutoSize = true };
 
     // Folder tab
@@ -318,7 +321,10 @@ sealed class MainForm : Form
     {
         var page = new TabPage("Map");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
-        layout.Controls.Add(PathRow("Map:", mapPath, BrowseMap(), Action("Scan", () => Scan())));
+        layout.Controls.Add(PathRow("Map:", mapPath, BrowseMap(), Action("Scan", () => Scan()), showAllFiles));
+        new ToolTip().SetToolTip(showAllFiles, "Also lists every file in the map's embedded files (textures, images, meshes, materials, ...):\n" +
+                                               "under each item the files it uses, at the end the files no placed item uses.");
+        showAllFiles.CheckedChanged += (_, _) => FillItems();
         layout.Controls.Add(items);
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         bottom.Controls.AddRange([new Label { Text = "New map name:", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }]);
@@ -482,7 +488,27 @@ sealed class MainForm : Form
         }, reportDone: !quiet);
         if (plan is null) return;
 
+        shownPlan = plan;
+        shownTm = tm;
+        FillItems();
+        if (scannedMap != path)   // a different map: start from its own name again
+        {
+            scannedMap = path;
+            mapName.Text = WithSuffix(plan.MapName, embeddedSuffix.Checked);
+        }
+    }
+
+    /// <summary>Fills the item list from the last scan; with "Show all files" also each item's files and the map's other files.</summary>
+    void FillItems()
+    {
+        if (shownPlan is not { } plan || shownTm is not { } tm) return;
+        items.BeginUpdate();
         items.Items.Clear();
+        // a file several items use is stored once in the map: full row under the first item, short ones under the others
+        var files = plan.Items.ToDictionary(i => i, plan.FilesOf);
+        var users = files.Values.SelectMany(f => f.Select(x => x.Entry).Distinct(StringComparer.OrdinalIgnoreCase))
+                         .GroupBy(e => e, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        var firstUser = new Dictionary<string, ItemPlan>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Items)
         {
             var row = new ListViewItem(["Items\\" + PathUtils.ToRef(item.OriginalPath), PlanText.StateLabel(item.State), item.PlacedCount.ToString(), item.Summary])
@@ -493,13 +519,56 @@ sealed class MainForm : Form
             else if (item.Changes) row.ForeColor = Color.DarkGreen;
             row.ToolTipText = string.Join("\n", item.Notes);
             items.Items.Add(row);
+            if (showAllFiles.Checked)
+                foreach (var file in files[item])
+                {
+                    if (firstUser.TryGetValue(file.Entry, out var first))
+                    {
+                        items.Items.Add(SharedRow(file, first, tm));
+                        continue;
+                    }
+                    firstUser[file.Entry] = item;
+                    items.Items.Add(FileRow(file, tm, users.GetValueOrDefault(file.Entry)));
+                }
+        }
+        if (showAllFiles.Checked && plan.OtherFiles() is { Count: > 0 } others)
+        {
+            items.Items.Add(new ListViewItem(["Files no placed item uses", "", "", "older copies are removed when embedding, files of others are left alone"])
+            {
+                Font = new Font(items.Font, FontStyle.Bold),
+            });
+            foreach (var file in others) items.Items.Add(FileRow(file, tm));
         }
         items.ShowItemToolTips = true;
-        if (scannedMap != path)   // a different map: start from its own name again
+        items.EndUpdate();
+    }
+
+    /// <summary>A file listed again under another item that uses it: stored once, the full row is under the first one.</summary>
+    static ListViewItem SharedRow(MapFile file, ItemPlan first, TrackmaniaFolder tm) =>
+        new(["      Items\\" + PathUtils.ToRef(file.Entry), "shared", "", $"same file as under Items\\{PathUtils.ToRef(first.OriginalPath)}, stored once"])
         {
-            scannedMap = path;
-            mapName.Text = WithSuffix(plan.MapName, embeddedSuffix.Checked);
-        }
+            Tag = tm.DiskPath(file.Original ?? file.Entry),
+            ForeColor = Color.DarkGray,
+        };
+
+    /// <summary>users: how many items use the file (more than one: it says it is shared).</summary>
+    static ListViewItem FileRow(MapFile file, TrackmaniaFolder tm, int users = 1)
+    {
+        var what = PlanText.Size(file.Size);
+        if (users > 1) what += $", shared by {users} items (stored once)";
+        if (file.Original is not null) what += $", from Items\\{PathUtils.ToRef(file.Original)}";
+        if (file.State == MapFileState.Missing) what = "not in the map";
+        var name = file.InItems ? "Items\\" + PathUtils.ToRef(file.Entry) : PathUtils.ToRef(file.Entry);
+        return new ListViewItem(["      " + name, PlanText.FileStateLabel(file.State), "", what])
+        {
+            Tag = file.InItems ? tm.DiskPath(file.Original ?? file.Entry) : Path.Combine(tm.Root, PathUtils.ToRef(file.Entry)),
+            ForeColor = file.State switch
+            {
+                MapFileState.WillAdd or MapFileState.WillUpdate => Color.SeaGreen,
+                MapFileState.WillRemove or MapFileState.Missing => Color.DarkOrange,
+                _ => Color.DimGray,
+            },
+        };
     }
 
     string? scannedMap;

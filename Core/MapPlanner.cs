@@ -45,6 +45,9 @@ public static class MapPlanner
         };
         var zip = ReadZip(map);
         var ctx = new Context(tm, zip, EmbedTable.Read(map, zip, tm), options);
+        foreach (var (key, bytes) in zip) plan.ZipSizes[key] = bytes.Length;
+        foreach (var (name, size) in OutsideItems(map)) plan.ZipOutsideItems[name] = size;
+        foreach (var (key, row) in ctx.OldRows) plan.OldRows[key] = row;
 
         // one plan per original item; an original and its embedded copy placed in the same map share it
         var byOriginal = new Dictionary<string, ItemPlan>(StringComparer.OrdinalIgnoreCase);
@@ -103,6 +106,16 @@ public static class MapPlanner
             files.TryAdd(key, ms.ToArray());
         }
         return files;
+    }
+
+    /// <summary>Entries of the map's embedded zip that ReadZip skips (not below an Items folder), with their sizes.</summary>
+    static IEnumerable<(string Name, long Size)> OutsideItems(CGameCtnChallenge map)
+    {
+        if (map.EmbeddedZipData is not { Length: > 0 } data) yield break;
+        using var zip = new ZipArchive(new MemoryStream(data));
+        foreach (var entry in zip.Entries)
+            if (!entry.FullName.EndsWith('/') && ZipKey(entry.FullName) is null)
+                yield return (Norm(entry.FullName), entry.Length);
     }
 
     sealed class Context
@@ -170,12 +183,15 @@ public static class MapPlanner
                 return fixedPlan;
             }
 
+            var others = Simple(placedId, ItemState.EmbeddedByOthers, "already embedded by the game or another tool, left unchanged.");
+            others.NeededFiles.Add(placedId);
             foreach (var r in refs)
                 if (Resolve(placedId, r.AncestorLevel, r.FilePath, ctx.Tm).Target is { } t)
-                    ctx.UsedByOthers.Add(t);
+                    others.NeededFiles.Add(t);
             foreach (var t in textures)
-                ctx.UsedByOthers.Add(t);
-            return Simple(placedId, ItemState.EmbeddedByOthers, "already embedded by the game or another tool, left unchanged.");
+                others.NeededFiles.Add(t);
+            ctx.UsedByOthers.UnionWith(others.NeededFiles);
+            return others;
         }
 
         if (ctx.Disk(placedId) is not null)

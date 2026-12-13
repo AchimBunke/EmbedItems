@@ -16,6 +16,21 @@ public static class PlanText
         _ => state.ToString(),
     };
 
+    public static string FileStateLabel(MapFileState state) => state switch
+    {
+        MapFileState.InMap => "in map",
+        MapFileState.WillAdd => "will add",
+        MapFileState.WillUpdate => "will update",
+        MapFileState.Missing => "missing",
+        MapFileState.WillRemove => "will remove",
+        MapFileState.Unused => "not used",
+        _ => state.ToString(),
+    };
+
+    /// <summary>"12.3 KB" style size.</summary>
+    public static string Size(long bytes) =>
+        bytes < 1024 ? $"{bytes} B" : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB" : $"{bytes / (1024.0 * 1024):0.#} MB";
+
     /// <summary>
     /// Scan result, one line per item. Conventions the UI colors by: warnings start with "!",
     /// items that can't be embedded contain "can't be embedded".
