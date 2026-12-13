@@ -3,6 +3,13 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.1.0
+
+- Map tab: "Show all files" (off by default) also lists every file embedded in the map (textures, images,
+  meshes, materials, ...): under each item the files it uses, with their state, size and where they came from.
+  A file several items share is stored once; it is listed in full under the first item and marked "shared" under
+  the others. At the end come the files no placed item uses (older copies that embedding removes, files of others).
+
 ## 3.0.0
 
 - Every file follows the same rule now, items and the files they use alike: a file keeps its path when everything it
