@@ -134,6 +134,9 @@ public sealed class MapPlan
     /// <summary>The EmbedTable to store with the map, by zip entry.</summary>
     internal Dictionary<string, EmbedTable.Row> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Folder links whose files are in the map under their real path (stored with the table, Extract makes them again).</summary>
+    internal List<FolderLink> Links { get; } = [];
+
     /// <summary>Some placed objects still point to the original item instead of the embedded copy.</summary>
     internal bool NeedsRedirect => Items.Any(i => i.IsOurs && i.PlacedIds.Any(id => !id.Equals(i.EmbeddedName, StringComparison.OrdinalIgnoreCase)));
 

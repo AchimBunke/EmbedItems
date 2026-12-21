@@ -32,6 +32,47 @@ public sealed class TrackmaniaFolder
         catch (IOException) { return dir; }
     }
 
+    readonly Dictionary<string, string?> linkTargets = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The Items-relative path with every folder link on the way (junction / symbolic link pointing into the Items
+    /// folder) replaced by its target, so a file reached through a link and directly is the same file. Each link
+    /// taken is added to <paramref name="used"/>. Links pointing outside the Items folder are kept as they are.
+    /// </summary>
+    public string RealRelative(string relPath, ICollection<FolderLink>? used = null)
+    {
+        for (int depth = 0; depth < 16; depth++)   // links to links; a loop of links gives up
+        {
+            var parts = relPath.Split('/');
+            string? replaced = null;
+            for (int i = 1; i < parts.Length && replaced is null; i++)
+            {
+                var prefix = string.Join('/', parts.Take(i));
+                if (LinkTarget(prefix) is not { } target) continue;
+                if (used is not null && !used.Contains(new FolderLink(prefix, target))) used.Add(new FolderLink(prefix, target));
+                replaced = target + "/" + string.Join('/', parts.Skip(i));
+            }
+            if (replaced is null) return relPath;
+            relPath = replaced;
+        }
+        return relPath;
+    }
+
+    string? LinkTarget(string folderRel)
+    {
+        if (linkTargets.TryGetValue(folderRel, out var known)) return known;
+        string? target = null;
+        try
+        {
+            var dir = new DirectoryInfo(DiskPath(folderRel));
+            if (dir.Exists && dir.LinkTarget is not null && dir.ResolveLinkTarget(returnFinalTarget: true)?.FullName is { } final)
+                target = ItemsRelative(final);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return linkTargets[folderRel] = target;
+    }
+
     public string DiskPath(string relPath) => Path.Combine(ItemsPath, relPath.Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>Items-relative path of an absolute disk path, or null if it is not inside the Items folder.</summary>

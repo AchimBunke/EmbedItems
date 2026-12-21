@@ -306,6 +306,46 @@ public class MapPlannerTests : IDisposable
     }
 
     [Fact]
+    public void Files_reached_through_a_folder_link_are_embedded_once_and_the_link_comes_back_on_extract()
+    {
+        const string deep = "P/a/b/c/J.Item.Gbx", plain = "Q/K.Item.Gbx";
+        world.Write(Tex, TestGbx.Dep(2, @"Image\t.dds"));
+        world.Write(Dds, TestGbx.Dds(1));
+        Assert.Null(FolderLink.CreateJunction(world.Tm.DiskPath("P/_Lib"), world.Tm.DiskPath("_Assets")));
+        world.Write(deep, TestGbx.Item(@"..\..\..\_Lib\Tex.Texture.Gbx"));
+        world.Write(plain, TestGbx.Item(@"..\_Assets\Tex.Texture.Gbx"));
+
+        var output = world.Embed(world.Map(deep, plain));
+
+        // one copy, under the real path; the link is remembered
+        var zip = TestWorld.Zip(output);
+        Assert.Equal(new[] { Tex, Dds, FilePlacer.MovedName(deep), FilePlacer.MovedName(plain) }.Order(StringComparer.OrdinalIgnoreCase),
+            zip.Keys.Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal([@"_Assets\Tex.Texture.Gbx"], TestWorld.Refs(zip[FilePlacer.MovedName(deep)]));
+        var map = Gbx.ParseNode<CGameCtnChallenge>(output);
+        Assert.Equal([new FolderLink("P/_Lib", "_Assets")], EmbedTable.ReadLinks(map));
+        Assert.All(world.Plan(output).Items, i => Assert.Equal(ItemState.UpToDate, i.State));
+
+        // extract: the link is made again and the deep item uses it like before
+        var target = Path.Combine(world.Root, "Extracted");
+        var result = Extractor.Extract(output, target, world.Tm, new ExtractOptions(), _ => { });
+        Assert.Empty(result.Problems);
+        Assert.True(FolderLink.PointsTo(Path.Combine(target, "P", "_Lib"), Path.Combine(target, "_Assets")));
+        byte[] Extracted(string rel) => File.ReadAllBytes(Path.Combine(target, PathUtils.ToRef(rel)));
+        Assert.Equal(TestWorld.Refs(world.Read(deep)), TestWorld.Refs(Extracted(deep)));
+        Assert.Equal(TestWorld.Refs(world.Read(plain)), TestWorld.Refs(Extracted(plain)));
+        Assert.True(File.Exists(Path.Combine(target, "P", "_Lib", "Tex.Texture.Gbx")));
+
+        // extracting again over it: the existing link is reused, a real folder in its place is reported
+        Assert.Empty(Extractor.Extract(output, target, world.Tm, new ExtractOptions(), _ => { }).Problems);
+        var other = Path.Combine(world.Root, "Extracted2");
+        Directory.CreateDirectory(Path.Combine(other, "P", "_Lib"));
+        var blocked = Extractor.Extract(output, other, world.Tm, new ExtractOptions(), _ => { });
+        Assert.Contains(blocked.Problems, p => p.Contains("already exists"));
+        Assert.Equal([@"..\..\..\..\_Assets\Tex.Texture.Gbx"], TestWorld.Refs(File.ReadAllBytes(Path.Combine(other, PathUtils.ToRef(deep)))));
+    }
+
+    [Fact]
     public void A_reference_outside_the_Items_folder_still_fails()
     {
         world.Write(Item, TestGbx.Item(@"..\..\..\Outside.Texture.Gbx"));

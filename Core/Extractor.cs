@@ -16,7 +16,8 @@ public sealed record ExtractResult(List<string> Written, List<string> Skipped, L
 /// Writes the files EmbedItems embedded in a map back to disk, each at its original place in the Items folder (read
 /// from the map's EmbedTable), so the original folder structure comes back. References to files that were moved in
 /// the map are turned back into paths relative to the original folder ("..\..\Tex\x.dds"). Files where nothing moved
-/// are written exactly as they are in the map.
+/// are written exactly as they are in the map. Folder links (junctions) the files were reached through when embedding
+/// are made again, and references that went through one go through it again (FolderLink).
 /// </summary>
 public static class Extractor
 {
@@ -37,6 +38,27 @@ public static class Extractor
             log($"  Items\\{ToRef(key)}: not embedded by EmbedItems, skipped.");
 
         string OriginalOf(string entry) => rows.TryGetValue(entry, out var r) ? r.Original : entry;
+
+        // folder links first: a link that can't be made (the place is taken by a real folder or another link) is
+        // not used, those references climb to the real place instead
+        var links = new List<FolderLink>();
+        foreach (var link in EmbedTable.ReadLinks(map))
+        {
+            var linkPath = Path.Combine(targetItemsFolder, link.Link.Replace('/', Path.DirectorySeparatorChar));
+            var targetPath = Path.Combine(targetItemsFolder, link.Target.Replace('/', Path.DirectorySeparatorChar));
+            if (FolderLink.PointsTo(linkPath, targetPath))
+                links.Add(link);
+            else if (Directory.Exists(linkPath) || File.Exists(linkPath))
+                result.Problems.Add($"Items\\{ToRef(link.Link)} should be a link to Items\\{ToRef(link.Target)} but already exists; " +
+                                    $"references go to Items\\{ToRef(link.Target)} directly.");
+            else if (FolderLink.CreateJunction(linkPath, targetPath) is { } error)
+                result.Problems.Add($"Can't make the folder link Items\\{ToRef(link.Link)} -> Items\\{ToRef(link.Target)}: {error}");
+            else
+            {
+                links.Add(link);
+                log($"  folder link Items\\{ToRef(link.Link)} -> Items\\{ToRef(link.Target)}");
+            }
+        }
 
         foreach (var row in rows.Values.OrderBy(r => r.Original, StringComparer.OrdinalIgnoreCase))
         {
@@ -59,7 +81,7 @@ public static class Extractor
                     {
                         var target = Resolve(row.Entry, r.AncestorLevel, r.FilePath, tm).Target
                                      ?? throw new InvalidOperationException($"reference outside the Items folder: {r.FilePath}");
-                        newRefs.Add(RelativeTo(Folder(row.Original), OriginalOf(target)));
+                        newRefs.Add(RefTo(Folder(row.Original), OriginalOf(target), links));
                     }
                     if (refs.Where((r, i) => r.AncestorLevel != 0 || r.FilePath != newRefs[i]).Any())
                         bytes = GbxFileUtils.RewriteRefs(bytes, newRefs);
@@ -91,5 +113,26 @@ public static class Extractor
             File.WriteAllBytes(path, bytes);
             result.Written.Add(rel);
         }
+    }
+
+    /// <summary>
+    /// Reference from a folder to a file. Through a folder link when one leads to the file and hangs in the folder
+    /// or above it, and climbs less than the direct path (that's what such links are for: the game only loads
+    /// references that climb at most 4 folders).
+    /// </summary>
+    internal static string RefTo(string folder, string target, IReadOnlyList<FolderLink> links)
+    {
+        var best = RelativeTo(folder, target);
+        foreach (var link in links)
+        {
+            var linkParent = Folder(link.Link);
+            if (!IsBelow(target, link.Target) || !(folder.Equals(linkParent, StringComparison.OrdinalIgnoreCase) || IsBelow(folder, linkParent)))
+                continue;
+            var viaLink = RelativeTo(folder, link.Link + target[link.Target.Length..]);
+            if (Climbs(viaLink) < Climbs(best)) best = viaLink;
+        }
+        return best;
+
+        static int Climbs(string reference) => reference.Split('\\').Count(s => s == "..");
     }
 }

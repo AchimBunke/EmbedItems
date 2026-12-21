@@ -91,7 +91,7 @@ public static class Embedder
         }
 
         if (rename) map.MapName = options.MapName!;
-        EmbedTable.Write(map, plan.Rows.Values);
+        EmbedTable.Write(map, plan.Rows.Values, plan.Links);
 
         var outPath = options.ReplaceOriginal ? plan.MapPath : OutputPath(plan.MapPath);
         if (zips.Count == 0) plan.Gbx.Save(outPath);

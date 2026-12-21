@@ -13,6 +13,8 @@ namespace EmbedItems.Core;
 ///   Entry:    Items-relative path of the zip entry
 ///   Original: where the file lives in the Items folder (left out in the JSON when it is the same as Entry)
 ///   Hash:     GbxFileUtils.Hash of the disk file it was built from ("" = unknown, from maps embedded before 3.0)
+/// Links: folder links (junctions) the files were reached through; the files are in the map under their real path,
+/// Extract makes the links again (FolderLink).
 /// Zip entries without a row are not EmbedItems' (the game or another tool put them there) and are left alone.
 /// </summary>
 public static class EmbedTable
@@ -37,8 +39,23 @@ public static class EmbedTable
         return rows;
     }
 
-    /// <summary>Stores the rows in the map (replacing the old ones); no rows removes the trait.</summary>
-    public static void Write(CGameCtnChallenge map, IEnumerable<Row> rows)
+    /// <summary>The folder links stored with the table (none for maps without the trait or older tables).</summary>
+    public static List<FolderLink> ReadLinks(CGameCtnChallenge map) => ParseLinks(map.ScriptMetadata?.GetText(TraitName));
+
+    public static List<FolderLink> ParseLinks(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize(text, TableJsonContext.Default.TableJson)?.Links?
+                .Where(l => !string.IsNullOrEmpty(l.Link) && !string.IsNullOrEmpty(l.Target))
+                .Select(l => new FolderLink(Norm(l.Link), Norm(l.Target))).ToList() ?? [];
+        }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Stores the rows (and folder links) in the map, replacing the old ones; no rows removes the trait.</summary>
+    public static void Write(CGameCtnChallenge map, IEnumerable<Row> rows, IEnumerable<FolderLink>? links = null)
     {
         var list = rows.OrderBy(r => r.Entry, StringComparer.OrdinalIgnoreCase).ToList();
         if (list.Count == 0)
@@ -47,14 +64,16 @@ public static class EmbedTable
             return;
         }
         map.ScriptMetadata ??= new CScriptTraitsMetadata();
-        map.ScriptMetadata.Declare(TraitName, Format(list));
+        map.ScriptMetadata.Declare(TraitName, Format(list, links));
     }
 
-    public static string Format(IEnumerable<Row> rows)
+    public static string Format(IEnumerable<Row> rows, IEnumerable<FolderLink>? links = null)
     {
+        var linkList = links?.Select(l => new LinkJson { Link = ToRef(l.Link), Target = ToRef(l.Target) }).ToList();
         var doc = new TableJson
         {
             Files = rows.Select(r => new RowJson { Entry = ToRef(r.Entry), Original = r.Moved ? ToRef(r.Original) : null, Hash = r.Hash }).ToList(),
+            Links = linkList is { Count: > 0 } ? linkList : null,
         };
         return JsonSerializer.Serialize(doc, TableJsonContext.Default.TableJson);
     }
@@ -127,12 +146,21 @@ public static class EmbedTable
         return result;
     }
 
-    // JSON shape: {"Format":1,"Files":[{"Entry":"A_1234abcd.Item.Gbx","Original":"X\\A.Item.Gbx","Hash":"..."}]}
+    // JSON shape: {"Format":1,"Files":[{"Entry":"A_1234abcd.Item.Gbx","Original":"X\\A.Item.Gbx","Hash":"..."}],
+    //              "Links":[{"Link":"Proj\\_Assets","Target":"Lib"}]}   (Links only when there are any; older readers ignore it)
     // Paths use backslashes like Gbx references do.
     internal sealed class TableJson
     {
         public int Format { get; set; } = 1;
         public List<RowJson> Files { get; set; } = [];
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<LinkJson>? Links { get; set; }
+    }
+
+    internal sealed class LinkJson
+    {
+        public string Link { get; set; } = "";
+        public string Target { get; set; } = "";
     }
 
     internal sealed class RowJson

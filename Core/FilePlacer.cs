@@ -52,6 +52,9 @@ public sealed class FilePlacer(TrackmaniaFolder tm, Func<string, byte[]?> source
     readonly Dictionary<string, PlacedFile> placed = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> inProgress = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Folder links the references went through (their files are placed under the real path).</summary>
+    public HashSet<FolderLink> Links { get; } = [];
+
     public PlacedFile Get(string original)
     {
         if (placed.TryGetValue(original, out var known)) return known;
@@ -85,8 +88,10 @@ public sealed class FilePlacer(TrackmaniaFolder tm, Func<string, byte[]?> source
                 file.Error = $"Items\\{ToRef(original)} uses a file outside the Items folder ({r.FilePath}).";
                 return placed[original] = file;
             }
-            file.HadIndirectRefs |= !canonical;
-            file.Targets.Add(t);
+            // a file reached through a folder link is the same file as reached directly: one copy in the map
+            var real = tm.RealRelative(t, Links);
+            file.HadIndirectRefs |= !canonical || !real.Equals(t, StringComparison.OrdinalIgnoreCase);
+            file.Targets.Add(real);
         }
         file.Materials.AddRange(MaterialFiles(bytes, out bool isPrefab));
         file.IsPrefab = isPrefab;

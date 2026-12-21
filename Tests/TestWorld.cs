@@ -61,7 +61,13 @@ sealed class TestWorld : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(Root, recursive: true); }
+        try
+        {
+            // folder links first (alone: deleting through one would empty its target)
+            foreach (var dir in Directory.EnumerateDirectories(Root, "*", SearchOption.AllDirectories).Where(d => new DirectoryInfo(d).LinkTarget is not null).ToList())
+                Directory.Delete(dir);
+            Directory.Delete(Root, recursive: true);
+        }
         catch (IOException) { }   // a leftover temp folder is harmless
     }
 }

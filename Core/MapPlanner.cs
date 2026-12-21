@@ -81,6 +81,12 @@ public static class MapPlanner
         foreach (var row in plan.Items.SelectMany(i => i.Rows))
             plan.Rows.TryAdd(row.Entry, row);
 
+        // folder links the embedded files were reached through (new ones and those of the old table), as long as
+        // a file of the map still lies below their target
+        foreach (var link in ctx.Placer.Links.Concat(EmbedTable.ReadLinks(map)))
+            if (!plan.Links.Contains(link) && plan.Rows.Values.Any(r => IsBelow(r.Original, link.Target)))
+                plan.Links.Add(link);
+
         if (!plan.Validated)
             plan.Warnings.Add("The map is not validated (no author time). Validate it in the editor BEFORE embedding: " +
                               "validating or saving an embedded map in the editor removes the embedded files again.");
@@ -309,7 +315,21 @@ public static class MapPlanner
             return FileStatus.Changed;
 
         if (inZip is null) return FileStatus.Missing;
-        return IsGbx(f.Entry) && !RefsCanonical(f.Entry, inZip, ctx) ? FileStatus.RefsBroken : FileStatus.Current;
+        if (IsGbx(f.Entry) && !RefsCanonical(f.Entry, inZip, ctx)) return FileStatus.RefsBroken;
+        // same disk file, but its references now lead elsewhere in the map (e.g. a target reached through a folder
+        // link sits under its real path now): the map's copy would point at files that are removed
+        return IsGbx(f.Entry) && !SameTargets(f, inZip, ctx) ? FileStatus.Changed : FileStatus.Current;
+    }
+
+    static bool SameTargets(PlacedFile f, byte[] inZip, Context ctx)
+    {
+        try
+        {
+            var inMap = GbxFileUtils.ReadRefs(inZip).Select(r => Resolve(f.Entry, r.AncestorLevel, r.FilePath, ctx.Tm).Target ?? "");
+            var now = f.Targets.Select(t => ctx.Placer.Get(t).Entry);
+            return inMap.SequenceEqual(now, StringComparer.OrdinalIgnoreCase);
+        }
+        catch { return true; }   // unreadable: nothing to compare
     }
 
     /// <summary>Every reference of the map entry is a plain path down from its folder (the editor rewrites them to "ContentLoaded\...").</summary>
