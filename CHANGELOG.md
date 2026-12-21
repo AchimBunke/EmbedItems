@@ -3,6 +3,15 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.2.0
+
+- Folder links (junctions) in the Items folder: a file reached through a link is embedded once, under its real
+  path, instead of a second copy under the link's path. The map remembers the link, and Extract makes it again
+  (a junction, no admin rights needed), so extracted items use it like before. Useful for items deep in folders:
+  the game only places items whose files are at most 4 folders above them, and a link to a shared asset library
+  keeps that short without copying the files.
+- Embedding a map that has such a second copy from an older version replaces it with the single copy.
+
 ## 3.1.0
 
 - Map tab: "Show all files" (off by default) also lists every file embedded in the map (textures, images,
