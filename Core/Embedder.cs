@@ -41,7 +41,7 @@ public static class Embedder
         if (writes.Count > 0 || deletes.Count > 0 || plan.Reembed)
         {
             foreach (var path in writes.Keys.ToList())
-                writes[path] = Clean(path, writes[path]);
+                writes[path] = Clean(path, writes[path], options.KeepIcons);
             var original = (map.EmbeddedZipData ?? []).ToArray();
             bool Replaced(string entryName) => PathUtils.ZipKey(entryName) is { } key && (writes.ContainsKey(key) || deletes.Contains(key));
 
@@ -50,7 +50,7 @@ public static class Embedder
             var kept = ZipUtils.Read(original).Where(e => !Replaced(e.Name)).ToList();
             if (plan.Reembed)
             {
-                kept = kept.Select(e => e with { Data = Clean(e.Name, e.Data) }).ToList();
+                kept = kept.Select(e => e with { Data = Clean(e.Name, e.Data, options.KeepIcons) }).ToList();
                 rewritten = kept.Count;
             }
 
@@ -110,12 +110,12 @@ public static class Embedder
     }
 
     /// <summary>
-    /// A file as it goes into the map, like the editor embeds items: items without icon, Gbx files with an
-    /// uncompressed body (the zip deflates them better than LZO does).
+    /// A file as it goes into the map, like the editor embeds items: items without icon (unless keepIcons), Gbx
+    /// files with an uncompressed body (the zip deflates them better than LZO does).
     /// </summary>
-    static byte[] Clean(string name, byte[] bytes)
+    static byte[] Clean(string name, byte[] bytes, bool keepIcons)
     {
-        if (name.EndsWith(".Item.Gbx", StringComparison.OrdinalIgnoreCase)) bytes = GbxFileUtils.WithoutIcon(bytes);
+        if (!keepIcons && name.EndsWith(".Item.Gbx", StringComparison.OrdinalIgnoreCase)) bytes = GbxFileUtils.WithoutIcon(bytes);
         return PathUtils.IsGbx(name) ? GbxFileUtils.Uncompressed(bytes) : bytes;
     }
 

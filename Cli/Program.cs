@@ -39,6 +39,7 @@ var embedOptions = new EmbedOptions
     OverwriteFromDisk = !options.ContainsKey("--no-overwrite"),
     ReplaceOriginal = options.ContainsKey("--replace"),
     ReembedAll = options.ContainsKey("--reembed"),
+    KeepIcons = options.ContainsKey("--keep-icons"),
     MapName = options.GetValueOrDefault("--map-name"),
 };
 
@@ -156,6 +157,8 @@ static void PrintHelp() => Console.WriteLine("""
       --replace             save over the original map instead of "<name> (embedded).Map.Gbx"
       --reembed             write every file already in the map again (item icons removed, current
                             compression), even when nothing changed; makes older embedded maps smaller
+      --keep-icons          keep the items' icons, for sharing items through the map: extracted items
+                            then have their icon in the editor (makes the map a bit bigger)
       --map-name <name>     new map name (default: unchanged)
 
     --filter <list>         comma separated: not-embedded, missing, outdated, all (default: all)

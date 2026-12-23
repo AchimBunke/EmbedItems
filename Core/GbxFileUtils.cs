@@ -156,6 +156,13 @@ public static class GbxFileUtils
         catch { return item; }   // not readable as an item: embed it as it is
     }
 
+    /// <summary>Whether the item has an icon (reads only the header). False when it can't be read.</summary>
+    public static bool HasIcon(byte[] item)
+    {
+        try { return Gbx.ParseHeaderNode<CGameItemModel>(new MemoryStream(item)).Chunks.Any(c => c.Id == IconChunk); }
+        catch { return false; }
+    }
+
     public static Ident ReadIdent(byte[] item) => Gbx.ParseHeaderNode<CGameItemModel>(new MemoryStream(item)).Ident;
 
     /// <summary>Short content hash, stored in the marker to detect a changed disk file.</summary>

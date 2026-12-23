@@ -235,7 +235,7 @@ public static class MapPlanner
         return restore;
     }
 
-    enum FileStatus { Current, Missing, RefsBroken, Changed }
+    enum FileStatus { Current, Missing, RefsBroken, IconMissing, Changed }
 
     /// <summary>Embed (or re-embed) the item and everything it uses from the Items folder.</summary>
     static ItemPlan PlanFromDisk(string originalPath, Context ctx, EmbedTable.Row? ours)
@@ -253,6 +253,7 @@ public static class MapPlanner
             plan.Notes.Add(PrefabTextureNote);
 
         bool changed = false;
+        bool onlyIcons = true;   // nothing but icons to add
         foreach (var f in files)
         {
             plan.NeededFiles.Add(f.Entry);
@@ -260,6 +261,7 @@ public static class MapPlanner
             var status = Status(f, ctx);
             if (status == FileStatus.Current) continue;
             changed |= status == FileStatus.Changed;
+            onlyIcons &= status == FileStatus.IconMissing;
             plan.FilesToWrite[f.Entry] = f.Bytes!;
         }
         NoteFiles(plan, files);
@@ -286,6 +288,11 @@ public static class MapPlanner
         {
             plan.State = ItemState.WillUpdate;
             plan.Summary = $"changed in your Items folder, the embedded copy {ToRef(plan.EmbeddedName)} will be updated.";
+        }
+        else if (onlyIcons)
+        {
+            plan.State = ItemState.WillUpdate;
+            plan.Summary = $"embedded as {ToRef(plan.EmbeddedName)} without its icon; the icon will be added.";
         }
         else
         {
@@ -318,7 +325,10 @@ public static class MapPlanner
         if (IsGbx(f.Entry) && !RefsCanonical(f.Entry, inZip, ctx)) return FileStatus.RefsBroken;
         // same disk file, but its references now lead elsewhere in the map (e.g. a target reached through a folder
         // link sits under its real path now): the map's copy would point at files that are removed
-        return IsGbx(f.Entry) && !SameTargets(f, inZip, ctx) ? FileStatus.Changed : FileStatus.Current;
+        if (IsGbx(f.Entry) && !SameTargets(f, inZip, ctx)) return FileStatus.Changed;
+        // embedded without icons before (or the editor removed them)
+        return ctx.Options.KeepIcons && IsItem(f.Entry) && !GbxFileUtils.HasIcon(inZip) && GbxFileUtils.HasIcon(f.Bytes!)
+            ? FileStatus.IconMissing : FileStatus.Current;
     }
 
     static bool SameTargets(PlacedFile f, byte[] inZip, Context ctx)

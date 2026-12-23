@@ -15,10 +15,16 @@ public sealed record EmbedOptions
     public string? MapName { get; init; }
 
     /// <summary>
-    /// Re-embed everything: write every file already in the map again with the current cleanup (no icons,
-    /// uncompressed item bodies, smallest zip), even when nothing else changed. Content stays the same.
+    /// Re-embed everything: write every file already in the map again with the current cleanup (no icons unless
+    /// KeepIcons, uncompressed item bodies, smallest zip), even when nothing else changed. Content stays the same.
     /// </summary>
     public bool ReembedAll { get; init; }
+
+    /// <summary>
+    /// Keep the items' icons, so items extracted from the map show them in the editor's item browser. Items already
+    /// in the map without icon get it back from the Items folder (needs OverwriteFromDisk).
+    /// </summary>
+    public bool KeepIcons { get; init; }
 }
 
 public enum ItemState

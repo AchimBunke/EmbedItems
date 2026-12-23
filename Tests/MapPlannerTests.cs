@@ -1,6 +1,7 @@
 using EmbedItems.Core;
 using GBX.NET;
 using GBX.NET.Engines.Game;
+using GBX.NET.Engines.GameData;
 
 namespace EmbedItems.Tests;
 
@@ -303,6 +304,64 @@ public class MapPlannerTests : IDisposable
         // moved: references back to what they were on disk
         Assert.Equal(TestWorld.Refs(world.Read(Part)), TestWorld.Refs(Extracted(Part)));
         Assert.Equal(TestWorld.Refs(world.Read(Item)), TestWorld.Refs(Extracted(Item)));
+    }
+
+    [Theory]
+    [InlineData("Editor_Spike_Moving.Item.Gbx")]          // WebP icon
+    [InlineData("Blender_Gate_Old2_Trigger.Item.Gbx")]    // raw icon
+    public void KeepIcons_embeds_the_icon_and_extraction_returns_it(string fixture)
+    {
+        var disk = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));
+        world.Write(Item, disk);
+        var map = world.Map(Item);
+
+        Assert.False(GbxFileUtils.HasIcon(TestWorld.Zip(world.Embed(map))[Item]));   // default
+
+        var output = world.Embed(map, new EmbedOptions { KeepIcons = true });
+        var target = Path.Combine(world.Root, "Extracted");
+        Extractor.Extract(output, target, world.Tm, new ExtractOptions(), _ => { });
+
+        var before = Gbx.ParseNode<CGameItemModel>(new MemoryStream(disk));
+        var after = Gbx.ParseNode<CGameItemModel>(Path.Combine(target, PathUtils.ToRef(Item)));
+        Assert.Equal(before.IconWebP, after.IconWebP);
+        Assert.Equal(before.Icon, after.Icon);
+    }
+
+    [Fact]
+    public void KeepIcons_survives_moving_the_item_to_the_root_and_back()
+    {
+        var withIcon = TestGbx.WithRefTable(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Blender_Gate_Old2_Trigger.Item.Gbx")),
+            @"..\..\_Assets\Tex.Texture.Gbx");
+        world.Write(Item, withIcon);
+        world.Write(Tex, TestGbx.Dep(1));
+
+        var output = world.Embed(world.Map(Item), new EmbedOptions { KeepIcons = true });
+        Assert.True(GbxFileUtils.HasIcon(TestWorld.Zip(output)[MovedItem]));
+
+        var target = Path.Combine(world.Root, "Extracted");
+        Extractor.Extract(output, target, world.Tm, new ExtractOptions(), _ => { });
+        var extracted = File.ReadAllBytes(Path.Combine(target, PathUtils.ToRef(Item)));
+        Assert.Equal(TestWorld.Refs(withIcon), TestWorld.Refs(extracted));
+        Assert.Equal(Gbx.ParseHeaderNode<CGameItemModel>(new MemoryStream(withIcon)).Icon,
+                     Gbx.ParseHeaderNode<CGameItemModel>(new MemoryStream(extracted)).Icon);
+    }
+
+    [Fact]
+    public void KeepIcons_adds_the_icon_to_items_embedded_without_it()
+    {
+        world.Write(Item, File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Editor_Spike_Moving.Item.Gbx")));
+        var output = world.Embed(world.Map(Item));
+        var keep = new EmbedOptions { KeepIcons = true, ReplaceOriginal = true };
+
+        Assert.Equal(ItemState.WillUpdate, Assert.Single(world.Plan(output, keep).Items).State);
+        world.Embed(output, keep);
+
+        Assert.True(GbxFileUtils.HasIcon(TestWorld.Zip(output)[Item]));
+        Assert.Equal(ItemState.UpToDate, Assert.Single(world.Plan(output, keep).Items).State);
+        // turning the option off again doesn't touch the map; re-embedding removes the icon
+        Assert.False(world.Plan(output).NeedsWork);
+        world.Embed(output, new EmbedOptions { ReembedAll = true, ReplaceOriginal = true });
+        Assert.False(GbxFileUtils.HasIcon(TestWorld.Zip(output)[Item]));
     }
 
     [Fact]

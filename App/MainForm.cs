@@ -12,6 +12,7 @@ sealed class MainForm : Form
     readonly TextBox tmFolder = new() { Dock = DockStyle.Fill };
     readonly CheckBox overwriteFromDisk = new() { Text = "Update embedded items from my Items folder", Checked = true, AutoSize = true };
     readonly CheckBox reembedAll = new() { Text = "Re-embed everything", AutoSize = true };
+    readonly CheckBox keepIcons = new() { Text = "Keep item icons", AutoSize = true };
     readonly RadioButton saveAsNew =new() { Text = "Save as new file  (<name> (embedded).Map.Gbx)", Checked = true, AutoSize = true };
     readonly RadioButton replaceOriginal = new() { Text = "Replace the original map", AutoSize = true };
     readonly RichTextBox log = new()
@@ -117,12 +118,14 @@ sealed class MainForm : Form
     {
         var box = new GroupBox { Text = "Embed options", Dock = DockStyle.Top, AutoSize = true };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        flow.Controls.AddRange([overwriteFromDisk, reembedAll, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
+        flow.Controls.AddRange([overwriteFromDisk, reembedAll, keepIcons, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
         box.Controls.Add(flow);
         new ToolTip().SetToolTip(overwriteFromDisk, "Items embedded by EmbedItems before are replaced by the current version from your Items folder.\n" +
                                                     "Off: they are kept as they are; only missing files are put back.");
         new ToolTip().SetToolTip(reembedAll, "Writes every file already in the map again, even when nothing changed:\n" +
-                                             "item icons removed, current compression. Makes maps embedded earlier smaller; their content stays the same.");
+                                             "item icons removed (unless kept), current compression. Makes maps embedded earlier smaller; their content stays the same.");
+        new ToolTip().SetToolTip(keepIcons, "For sharing items through the map: items extracted from it have their icon in the editor.\n" +
+                                            "Makes the map a bit bigger. Items embedded without icon before get it back from your Items folder.");
         return box;
     }
 
@@ -690,6 +693,7 @@ sealed class MainForm : Form
         OverwriteFromDisk = overwriteFromDisk.Checked,
         ReplaceOriginal = replaceOriginal.Checked,
         ReembedAll = reembedAll.Checked,
+        KeepIcons = keepIcons.Checked,
     };
 
     bool TryGetInputs(out TrackmaniaFolder tm, bool needMap)

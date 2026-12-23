@@ -39,6 +39,9 @@ Both are single self-contained files (no .NET install needed). Put them anywhere
   - *Re-embed everything*: writes every file already in the map again, even when nothing changed (item icons
     removed, current compression). Use it to make maps embedded with older versions smaller. With it, the
     Folder tab lists every map that has embedded files.
+  - *Keep item icons* (off by default): for sharing items through a map, so that items extracted from it have their
+    icon in the editor. Makes the map a bit bigger. Items embedded without icon before get it back from your Items
+    folder (when updating from it is on).
   - *Save as new file* or *Replace the original map*.
 
 You can also drop a map onto `EmbedItems.exe` to open it.
@@ -65,6 +68,7 @@ Embed options:
   --no-overwrite        keep items embedded earlier as they are (only put back missing files)
   --replace             save over the original map
   --reembed             write every file already in the map again (icons removed, current compression)
+  --keep-icons          keep the items' icons, so extracted items have them (map gets a bit bigger)
   --map-name <name>     new map name (default: unchanged)
 
 --filter <list>         not-embedded, missing, outdated, all (default: all)
@@ -89,7 +93,8 @@ into the map. EmbedItems places every file (items and the files they use alike) 
   before 3.0 stored the original path in each item's description instead; those are still read.
 - The item's author is never changed (items whose author was changed afterwards don't show in play mode).
 - Like the editor does when it embeds items, their icons are left out (they're only for the editor's item
-  browser). Items extracted from a map therefore have no icon until you save them in the item editor again.
+  browser). Items extracted from such a map have no icon until you save them in the item editor again. Turn on
+  *Keep item icons* (`--keep-icons`) to embed the icons too.
 - The map is kept as small as possible: items are stored uncompressed inside the map's zip (it compresses them
   better), and the zip is written in two ways (the classic one and libdeflate); the smaller map file is saved.
   Extracted Gbx files are therefore uncompressed; the game reads them the same way.
