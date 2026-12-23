@@ -3,6 +3,12 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.3.0
+
+- New option "Keep item icons" (`--keep-icons`, off by default): embeds items with their icons, so items extracted
+  from the map have them in the editor's item browser. Useful for sharing items through a map. Items embedded without
+  icon before get it back from your Items folder. Makes the map a bit bigger.
+
 ## 3.2.0
 
 - Folder links (junctions) in the Items folder: a file reached through a link is embedded once, under its real
