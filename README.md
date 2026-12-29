@@ -29,6 +29,9 @@ Both are single self-contained files (no .NET install needed). Put them anywhere
   - **Extract items...** writes the items embedded in a map back to their original place in your Items
     folder (or any folder you choose), together with their files. Existing files are skipped unless you tick
     "Overwrite existing files".
+  - **Restore items** is the opposite of embedding, for editing the map again: placeholders and embedded items become
+    the items in your Items folder, and what EmbedItems put into the map is removed. Items you don't have stay as they
+    are. Saved as `<name> (restored).Map.Gbx` (or over the original, if you choose).
 - **Folder tab**: scans all maps below a folder and lists those that need embedding (choose what to look for:
   items not embedded yet, embedded items with missing files, embedded items older than your Items folder).
   Tick the ones you want and press **Embed selected**.
@@ -64,9 +67,15 @@ When someone who doesn't have your items saves the map, items that use extra fil
    files is replaced by a box of the same size, saved in the map as `Items\_EmbedItems\<path of the item>`. A placeholder
    already in the map is used again. Items without extra files are embedded as usual.
 2. Everybody can open, edit and save that map in the editor, with or without EmbedItems and the items.
-3. When the map is finished, someone who has the items embeds it with *Use placeholders* off: the boxes become the real
-   items again. If several people own items, each does this in turn; boxes whose item isn't found stay.
-4. Compute shadows and validate the map with the real items, save, and embed it once more.
+3. When the map is finished, someone who has all the items presses **Restore items**: the boxes become the real items
+   again, without embedding anything. Compute shadows, validate and save that map in the editor.
+4. Embed it with *Use placeholders* off.
+
+If nobody has all the items, each owner embeds the map with *Use placeholders* off in turn; boxes whose item isn't found
+stay. Then compute shadows, validate, save, and embed it once more.
+
+**Restore items** also works in between, to see the real items while editing. Embed with *Use placeholders* again before
+you pass the map on.
 
 The boxes have no collision. They keep the item's pivots, variants and checkpoint / start / finish type.
 
@@ -77,6 +86,7 @@ EmbedItemsCli scan <map> [<map> ...]                    show what embedding woul
 EmbedItemsCli embed <map> [<map> ...] [embed options]   embed
 EmbedItemsCli scan-folder <folder> [--filter <list>] [--embed] [embed options]
 EmbedItemsCli extract <map> [--target <ItemsFolder>] [--overwrite]
+EmbedItemsCli restore <map> [--replace] [--overwrite]
 EmbedItemsCli watch [<mapsFolder>] [embed options]
 
 Embed options:

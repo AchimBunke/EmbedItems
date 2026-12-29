@@ -356,6 +356,11 @@ sealed class MainForm : Form
         bottom.Controls.Add(new Label { Width = 40 });
         bottom.Controls.Add(Action("Extract items...", Extract));
         bottom.Controls.Add(overwriteOnExtract);
+        var restore = Action("Restore items", Restore);
+        new ToolTip().SetToolTip(restore, "The opposite of embedding, for editing the map again: placeholders and embedded items become\n" +
+                                          "the items in your Items folder, nothing is embedded. Items you don't have stay as they are.\n" +
+                                          $"Saved as <name>{Restorer.Suffix}.Map.Gbx, or over the original map if that is chosen above.");
+        bottom.Controls.Add(restore);
         layout.Controls.Add(bottom);
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -626,6 +631,22 @@ sealed class MainForm : Form
         var target = dialog.SelectedPath;
         var options = new ExtractOptions { Overwrite = overwriteOnExtract.Checked };
         await Run($"Extract {Path.GetFileName(path)} into {target}", () => Extractor.Extract(path, target, tm, options, Log));
+    }
+
+    async Task Restore()
+    {
+        if (!TryGetInputs(out var tm, needMap: true)) return;
+        var path = mapPath.Text;
+        var output = replaceOriginal.Checked ? path : Restorer.OutputPath(path);
+        // unlike an embedded copy, a restored map is one people go on editing: never replace it silently
+        if (File.Exists(output) && !Confirm($"Replace this map file?\n{output}")) return;
+        await Run($"Restore {Path.GetFileName(path)}", () =>
+        {
+            // a running Watch must not embed it right away
+            if (Restorer.Restore(path, output, tm, Log)) watcher?.Ignore(output);
+            return true;
+        });
+        await Scan(quiet: true);
     }
 
     async Task ScanFolder()

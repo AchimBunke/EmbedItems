@@ -10,10 +10,10 @@ public static class Embedder
     /// <summary>What the names of new files and maps end with.</summary>
     public static string Suffix(bool placeholders) => placeholders ? PlaceholderSuffix : EmbeddedSuffix;
 
-    /// <summary>The name without either suffix.</summary>
+    /// <summary>The name without the suffix of an embedded, placeholder or restored copy.</summary>
     public static string WithoutSuffix(string name)
     {
-        foreach (var suffix in new[] { EmbeddedSuffix, PlaceholderSuffix })
+        foreach (var suffix in new[] { EmbeddedSuffix, PlaceholderSuffix, Restorer.Suffix })
             if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) name = name[..^suffix.Length];
         return name;
     }
@@ -162,11 +162,13 @@ public static class Embedder
     /// "Map.Map.Gbx" -> "Map (embedded).Map.Gbx", or "Map (placeholders).Map.Gbx". A map that already is such a copy is
     /// updated in place; the other kind of copy gets the other suffix instead of both.
     /// </summary>
-    public static string OutputPath(string mapPath, bool placeholders = false)
+    public static string OutputPath(string mapPath, bool placeholders = false) => OutputPath(mapPath, Suffix(placeholders));
+
+    internal static string OutputPath(string mapPath, string suffix)
     {
         var name = Path.GetFileName(mapPath);
         // case-insensitive on purpose: a plain Replace would leave "x.map.gbx" and overwrite the original
         var stem = name.EndsWith(".Map.Gbx", StringComparison.OrdinalIgnoreCase) ? name[..^".Map.Gbx".Length] : Path.GetFileNameWithoutExtension(name);
-        return Path.Combine(Path.GetDirectoryName(mapPath)!, WithoutSuffix(stem) + Suffix(placeholders) + ".Map.Gbx");
+        return Path.Combine(Path.GetDirectoryName(mapPath)!, WithoutSuffix(stem) + suffix + ".Map.Gbx");
     }
 }

@@ -1,6 +1,6 @@
 using EmbedItems.Core;
 
-// Command line front end. Same features as the UI: scan, embed, folder scan, extract, watch.
+// Command line front end. Same features as the UI: scan, embed, folder scan, extract, restore, watch.
 
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 {
@@ -78,6 +78,17 @@ try
             return result.Problems.Count == 0 ? 0 : 1;
         }
 
+        case "restore":
+        {
+            var map = RequireMaps().Single();
+            var output = embedOptions.ReplaceOriginal ? map : Restorer.OutputPath(map);
+            // unlike an embedded copy, a restored map is one people go on editing
+            if (File.Exists(output) && !embedOptions.ReplaceOriginal && !options.ContainsKey("--overwrite"))
+                return Error($"{output} already exists. Use --overwrite to replace it.");
+            Restorer.Restore(map, output, tm, Console.WriteLine);
+            return 0;
+        }
+
         case "watch":
         {
             var folder = positional.FirstOrDefault() ?? tm.MapsPath;
@@ -150,6 +161,10 @@ static void PrintHelp() => Console.WriteLine("""
     EmbedItemsCli extract <map> [--target <ItemsFolder>] [--overwrite]
                                                             write the embedded items back to their original
                                                             place in the Items folder (existing files are skipped)
+    EmbedItemsCli restore <map> [--replace] [--overwrite]   the opposite of embedding, for editing the map again:
+                                                            placeholders and embedded items become the items in
+                                                            your Items folder, nothing is embedded. Written as
+                                                            "<name> (restored).Map.Gbx"
     EmbedItemsCli watch [<mapsFolder>] [embed options]      embed every map you save (default: your Maps folder)
 
     Embed options:
