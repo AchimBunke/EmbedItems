@@ -3,6 +3,12 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.5.0
+
+- New button "Restore items" in the Map tab (command line: `restore`), the opposite of embedding: placeholders and
+  embedded items become the normal items in your Items folder again, and nothing is embedded. For editing such a map
+  with the real items. Items you don't have stay as they are. Saved as "<name> (restored).Map.Gbx".
+
 ## 3.4.0
 
 - New option "Use placeholders" (`--placeholders`) for maps several people edit: items that use extra files are
