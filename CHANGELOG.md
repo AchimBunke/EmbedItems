@@ -3,6 +3,18 @@
 The app shows the new entries once after an update (Help > Changelog shows all of them).
 Each version starts with a "## <version>" line; everything up to the next one belongs to it.
 
+## 3.4.0
+
+- New option "Use placeholders" (`--placeholders`) for maps several people edit: items that use extra files are
+  replaced by boxes of the same size. The editor keeps those on every save, so nobody loses the placed items when
+  someone without the item files saves the map. Embedding the finished map without the option puts the real items back.
+- Maps with hundreds of items no longer flood the messages: notes about changed paths are only in the item's tooltip,
+  other notes are shown once per map, and the window no longer stays busy after the work is done.
+- The messages appear one after another while the map is being embedded, not all at once at the end.
+- The Folder and Watch tabs can add "(embedded)" or "(placeholders)" to the map names too. Like in the Map tab, this is
+  on when saving as new file and off when replacing the original map.
+- Watch no longer embeds the file it just wrote a second time.
+
 ## 3.3.0
 
 - New option "Keep item icons" (`--keep-icons`, off by default): embeds items with their icons, so items extracted
