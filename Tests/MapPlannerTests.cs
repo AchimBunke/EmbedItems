@@ -8,6 +8,28 @@ namespace EmbedItems.Tests;
 /// <summary>Embedding, re-embedding and repairing maps in a throwaway Trackmania folder (see TestWorld).</summary>
 public class MapPlannerTests : IDisposable
 {
+    [Fact]
+    public void Notes_about_shared_files_are_shown_once_and_changed_paths_not_at_all()
+    {
+        // both items use a texture that is missing, and one they reach through a path that is changed in the map
+        world.Write("S/shared.dds", TestGbx.Dds(1));
+        world.Write("S/A.Item.Gbx", TestGbx.Item(@"gone.dds", @"..\S\shared.dds"));
+        world.Write("S/B.Item.Gbx", TestGbx.Item(@"gone.dds", @"..\S\shared.dds"));
+        var map = world.Map("S/A.Item.Gbx", "S/B.Item.Gbx");
+
+        var plan = world.Plan(map);
+        var scan = PlanText.Describe(plan).ToList();
+        var log = new List<string>();
+        Embedder.EmbedFile(map, world.Tm, new EmbedOptions(), log.Add);
+
+        Assert.All(plan.Items, i => Assert.Single(i.PathNotes));
+        foreach (var lines in new[] { scan, log })
+        {
+            Assert.Single(lines, l => l.Contains("gone.dds is missing"));
+            Assert.DoesNotContain(lines, l => l.Contains("relative paths"));
+        }
+    }
+
     readonly TestWorld world = new();
 
     public void Dispose() => world.Dispose();

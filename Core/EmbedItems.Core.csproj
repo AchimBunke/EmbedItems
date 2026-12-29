@@ -19,6 +19,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="Templates\PlaceholderBox.Item.Gbx" LogicalName="PlaceholderBox.Item.Gbx" />
+    </ItemGroup>
+
+    <ItemGroup>
         <InternalsVisibleTo Include="EmbedItems.Tests" />
     </ItemGroup>
 

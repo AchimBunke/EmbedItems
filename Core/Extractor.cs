@@ -35,7 +35,7 @@ public static class Extractor
         var zip = MapPlanner.ReadZip(map);
         var rows = EmbedTable.Read(map, zip, tm);
         foreach (var key in zip.Keys.Where(k => IsItem(k) && !rows.ContainsKey(k)))
-            log($"  Items\\{ToRef(key)}: not embedded by EmbedItems, skipped.");
+            log($"  Items\\{ToRef(key)}: {(Placeholder.OriginalOf(key) is null ? "not embedded by EmbedItems" : "a placeholder")}, skipped.");
 
         string OriginalOf(string entry) => rows.TryGetValue(entry, out var r) ? r.Original : entry;
 

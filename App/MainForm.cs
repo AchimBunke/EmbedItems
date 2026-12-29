@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Text;
 using EmbedItems.Core;
 
 namespace EmbedItems.App;
@@ -13,6 +16,7 @@ sealed class MainForm : Form
     readonly CheckBox overwriteFromDisk = new() { Text = "Update embedded items from my Items folder", Checked = true, AutoSize = true };
     readonly CheckBox reembedAll = new() { Text = "Re-embed everything", AutoSize = true };
     readonly CheckBox keepIcons = new() { Text = "Keep item icons", AutoSize = true };
+    readonly CheckBox placeholders = new() { Text = "Use placeholders", AutoSize = true };
     readonly RadioButton saveAsNew =new() { Text = "Save as new file  (<name> (embedded).Map.Gbx)", Checked = true, AutoSize = true };
     readonly RadioButton replaceOriginal = new() { Text = "Replace the original map", AutoSize = true };
     readonly RichTextBox log = new()
@@ -36,11 +40,13 @@ sealed class MainForm : Form
     readonly CheckBox filterNotEmbedded = new() { Text = "Items not embedded yet", Checked = true, AutoSize = true };
     readonly CheckBox filterMissing = new() { Text = "Embedded items with missing files (saved in editor)", Checked = true, AutoSize = true };
     readonly CheckBox filterOutdated = new() { Text = "Embedded items older than my Items folder", Checked = true, AutoSize = true };
+    readonly CheckBox folderSuffix = new() { Text = "Add \"(embedded)\" to the map names", Checked = true, AutoSize = true, Margin = new Padding(9, 7, 3, 3) };
     readonly ListView maps = NewList(("Map", 260), ("Status", 300), ("File", 600));
 
     // Watch tab
     readonly TextBox watchFolder = new() { Dock = DockStyle.Fill };
     readonly Button watchButton = new() { Text = "Start watching", AutoSize = true };
+    readonly CheckBox watchSuffix = new() { Text = "Add \"(embedded)\" to the map names", Checked = true, AutoSize = true };
     MapWatcher? watcher;
 
     readonly List<Button> actionButtons = [];
@@ -54,7 +60,7 @@ sealed class MainForm : Form
     public MainForm(string? initialMap)
     {
         Text = "EmbedItems";
-        Size = new Size(1150, 780);
+        Size = new Size(1240, 780);
         StartPosition = FormStartPosition.CenterScreen;
         maps.CheckBoxes = true;
         AddPathMenu(items, includeMap: true);
@@ -75,7 +81,7 @@ sealed class MainForm : Form
         split.Panel1.Controls.Add(tabs);
         var logPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
         logPanel.Controls.Add(new Label { Text = "Messages", AutoSize = true, Margin = new Padding(3, 8, 3, 3), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
-        logPanel.Controls.Add(Button("Clear", () => log.Clear()));
+        logPanel.Controls.Add(Button("Clear", () => { logQueue.Clear(); log.Clear(); }));
         logPanel.Controls.Add(log);
         logPanel.SetColumnSpan(log, 2);
         logPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -84,9 +90,16 @@ sealed class MainForm : Form
         logPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         split.Panel2.Controls.Add(logPanel);
         // A new file is called "<name> (embedded)" in game by default; replacing the original keeps the name.
-        // The checkbox can override that either way.
-        saveAsNew.CheckedChanged += (_, _) => embeddedSuffix.Checked = saveAsNew.Checked;
-        embeddedSuffix.CheckedChanged += (_, _) => mapName.Text = WithSuffix(mapName.Text, embeddedSuffix.Checked);
+        // The checkbox (each tab has its own) can override that either way.
+        saveAsNew.CheckedChanged += (_, _) => embeddedSuffix.Checked = folderSuffix.Checked = watchSuffix.Checked = saveAsNew.Checked;
+        placeholders.CheckedChanged += (_, _) =>
+        {
+            saveAsNew.Text = $"Save as new file  (<name>{Suffix}.Map.Gbx)";
+            embeddedSuffix.Text = $"Add \"{Suffix.Trim()}\"";
+            folderSuffix.Text = watchSuffix.Text = $"Add \"{Suffix.Trim()}\" to the map names";
+            mapName.Text = WithSuffix(mapName.Text);
+        };
+        embeddedSuffix.CheckedChanged += (_, _) => mapName.Text = WithSuffix(mapName.Text);
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(8) };
         root.Controls.Add(PathRow("Trackmania folder (contains Items\\):", tmFolder, BrowseFolder(tmFolder)));
@@ -99,6 +112,7 @@ sealed class MainForm : Form
         var menu = MenuBar();
         Controls.Add(menu);   // added after the Fill panel so it docks above it
         MainMenuStrip = menu;
+        logTimer.Tick += (_, _) => ShowWaitingLines();
         Shown += async (_, _) =>
         {
             ShowChangesAtStart();
@@ -118,7 +132,7 @@ sealed class MainForm : Form
     {
         var box = new GroupBox { Text = "Embed options", Dock = DockStyle.Top, AutoSize = true };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        flow.Controls.AddRange([overwriteFromDisk, reembedAll, keepIcons, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
+        flow.Controls.AddRange([overwriteFromDisk, reembedAll, keepIcons, placeholders, new Label { Width = 30 }, saveAsNew, replaceOriginal]);
         box.Controls.Add(flow);
         new ToolTip().SetToolTip(overwriteFromDisk, "Items embedded by EmbedItems before are replaced by the current version from your Items folder.\n" +
                                                     "Off: they are kept as they are; only missing files are put back.");
@@ -126,6 +140,9 @@ sealed class MainForm : Form
                                              "item icons removed (unless kept), current compression. Makes maps embedded earlier smaller; their content stays the same.");
         new ToolTip().SetToolTip(keepIcons, "For sharing items through the map: items extracted from it have their icon in the editor.\n" +
                                             "Makes the map a bit bigger. Items embedded without icon before get it back from your Items folder.");
+        new ToolTip().SetToolTip(placeholders, "For maps several people edit: items that use extra files are replaced by boxes of the same size,\n" +
+                                               "which the editor keeps on every save, also for people without the items.\n" +
+                                               "When the map is finished, embed it with this off: the real items from your Items folder come back.");
         return box;
     }
 
@@ -361,6 +378,7 @@ sealed class MainForm : Form
         bottom.Controls.Add(Button("Select none", () => SetAllChecked(false)));
         bottom.Controls.Add(new Label { Width = 40 });
         bottom.Controls.Add(Action("Embed selected", EmbedSelected));
+        bottom.Controls.Add(folderSuffix);
         layout.Controls.Add(bottom);
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -381,6 +399,7 @@ sealed class MainForm : Form
             Text = "While watching, every map you save in the editor (below this folder) is embedded automatically,\n" +
                    "using the embed options above. Leave this window open while you map.",
         });
+        layout.Controls.Add(watchSuffix);
         watchButton.Click += (_, _) => ToggleWatch();
         page.Controls.Add(layout);
         return page;
@@ -497,7 +516,7 @@ sealed class MainForm : Form
         if (scannedMap != path)   // a different map: start from its own name again
         {
             scannedMap = path;
-            mapName.Text = WithSuffix(plan.MapName, embeddedSuffix.Checked);
+            mapName.Text = WithSuffix(plan.MapName);
         }
     }
 
@@ -520,7 +539,7 @@ sealed class MainForm : Form
             };
             if (item.State == ItemState.CannotEmbed) row.ForeColor = Color.Firebrick;
             else if (item.Changes) row.ForeColor = Color.DarkGreen;
-            row.ToolTipText = string.Join("\n", item.Notes);
+            row.ToolTipText = string.Join("\n", item.Notes.Concat(item.PathNotes));
             items.Items.Add(row);
             if (showAllFiles.Checked)
                 foreach (var file in files[item])
@@ -575,13 +594,13 @@ sealed class MainForm : Form
     }
 
     string? scannedMap;
-    const string Suffix = " (embedded)";
+    string Suffix => Embedder.Suffix(placeholders.Checked);
 
-    /// <summary>The name with or without " (embedded)" at the end (never twice).</summary>
-    static string WithSuffix(string name, bool add)
+    /// <summary>The map name with the suffix of the current mode at the end, or with none if the box is off (never two).</summary>
+    string WithSuffix(string name)
     {
-        var plain = name.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase) ? name[..^Suffix.Length] : name;
-        return add ? plain + Suffix : plain;
+        name = Embedder.WithoutSuffix(name);
+        return embeddedSuffix.Checked && name.Length > 0 ? name + Suffix : name;   // empty = name stays unchanged
     }
 
     async Task EmbedMap()
@@ -639,7 +658,7 @@ sealed class MainForm : Form
         if (!TryGetInputs(out var tm, needMap: false)) return;
         var selected = maps.CheckedItems.Cast<ListViewItem>().Select(i => (string)i.Tag!).ToList();
         if (selected.Count == 0) { Log("No maps selected."); return; }
-        var options = Options();
+        var options = Options() with { AddNameSuffix = folderSuffix.Checked };
         if (options.ReplaceOriginal && !Confirm($"Replace the original files of {selected.Count} map(s)?")) return;
         await Run($"Embed {selected.Count} selected map(s)", () =>
         {
@@ -671,7 +690,7 @@ sealed class MainForm : Form
         {
             lock (gate)   // one map at a time, with the options as they are right now
             {
-                var options = (EmbedOptions)Invoke(Options);
+                var options = (EmbedOptions)Invoke(() => Options() with { AddNameSuffix = watchSuffix.Checked });
                 try
                 {
                     Log("");
@@ -694,6 +713,7 @@ sealed class MainForm : Form
         ReplaceOriginal = replaceOriginal.Checked,
         ReembedAll = reembedAll.Checked,
         KeepIcons = keepIcons.Checked,
+        Placeholders = placeholders.Checked,
     };
 
     bool TryGetInputs(out TrackmaniaFolder tm, bool needMap)
@@ -729,7 +749,7 @@ sealed class MainForm : Form
     {
         if (title is not null)
         {
-            if (log.TextLength > 0) Log("");
+            if (log.TextLength > 0 || !logQueue.IsEmpty) Log("");
             Log("▶ " + title);
         }
         foreach (var b in actionButtons) b.Enabled = false;
@@ -753,16 +773,67 @@ sealed class MainForm : Form
         }
     }
 
+    // Messages wait in a queue, and a timer shows them one after another.
+    readonly ConcurrentQueue<string> logQueue = new();
+    readonly System.Windows.Forms.Timer logTimer = new() { Interval = 15 };
+    int logStartPending;
+
     void Log(string line)
     {
-        if (InvokeRequired) { BeginInvoke(() => Log(line)); return; }
-        log.SelectionStart = log.TextLength;
-        log.SelectionLength = 0;
-        log.SelectionColor = LineColor(line);
-        log.SelectionFont = line.StartsWith('▶') ? headerFont : log.Font;
-        log.AppendText(line + Environment.NewLine);
-        log.ScrollToCaret();
+        logQueue.Enqueue(line);
+        if (!InvokeRequired) logTimer.Start();
+        else if (Interlocked.Exchange(ref logStartPending, 1) == 0)
+            BeginInvoke(() =>
+            {
+                Interlocked.Exchange(ref logStartPending, 0);
+                logTimer.Start();
+            });
     }
+
+    /// <summary>
+    /// Shows the next waiting line, or several when many are waiting: 700 lines take 1 to 2 seconds. Several lines are
+    /// added as one block of RTF, because adding thousands one by one keeps the window busy for minutes.
+    /// </summary>
+    void ShowWaitingLines()
+    {
+        var lines = new List<string>();
+        for (int n = Math.Max(1, logQueue.Count / 20); n > 0 && logQueue.TryDequeue(out var line); n--) lines.Add(line);
+        if (lines.Count == 0) { logTimer.Stop(); return; }
+
+        SendMessage(log.Handle, WM_SETREDRAW, 0, 0);
+        log.Select(log.TextLength, 0);
+        log.SelectedRtf = ToRtf(lines);
+        SendMessage(log.Handle, WM_SETREDRAW, 1, 0);
+        log.ScrollToCaret();
+        log.Invalidate();
+    }
+
+    /// <summary>One paragraph per line, in its color; headers in their own font. RTF font sizes are half points.</summary>
+    string ToRtf(List<string> lines)
+    {
+        var colors = lines.Select(LineColor).Distinct().ToList();
+        var rtf = new StringBuilder($@"{{\rtf1{{\fonttbl{{\f0 {log.Font.Name};}}{{\f1 {headerFont.Name};}}}}{{\colortbl;");
+        foreach (var c in colors) rtf.Append($@"\red{c.R}\green{c.G}\blue{c.B};");
+        rtf.Append('}');
+        foreach (var line in lines)
+        {
+            rtf.Append(line.StartsWith('▶') ? $@"\f1\b\fs{headerFont.Size * 2:0}" : $@"\f0\b0\fs{log.Font.Size * 2:0}");
+            rtf.Append($@"\cf{colors.IndexOf(LineColor(line)) + 1} ");
+            foreach (var c in line)
+            {
+                if (c is '\\' or '{' or '}') rtf.Append('\\').Append(c);
+                else if (c > 126) rtf.Append($@"\u{(short)c}?");
+                else rtf.Append(c);
+            }
+            rtf.Append(@"\par ");
+        }
+        return rtf.Append('}').ToString();
+    }
+
+    const int WM_SETREDRAW = 0x000B;
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 
     readonly Font headerFont = new("Segoe UI", 10f, FontStyle.Bold);
 
@@ -781,6 +852,7 @@ sealed class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         watcher?.Dispose();
+        logTimer.Dispose();
         base.OnFormClosed(e);
     }
 }

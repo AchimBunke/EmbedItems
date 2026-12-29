@@ -18,7 +18,7 @@ Both are single self-contained files (no .NET install needed). Put them anywhere
 
 1. **Validate your map** in the editor first. Only validated maps can be played directly.
 2. Embed it with EmbedItems. The result is saved as `<name> (embedded).Map.Gbx` next to it (or over the original,
-   if you choose). The map name in game stays the same unless you change it.
+   if you choose). The map name in game gets the same ending; a checkbox in each tab turns that off.
 3. **Share the embedded map as it is.** If you open and save it in the editor, the game removes the embedded
    files again. That's not a problem: just embed that map once more and they're back.
 
@@ -42,6 +42,7 @@ Both are single self-contained files (no .NET install needed). Put them anywhere
   - *Keep item icons* (off by default): for sharing items through a map, so that items extracted from it have their
     icon in the editor. Makes the map a bit bigger. Items embedded without icon before get it back from your Items
     folder (when updating from it is on).
+  - *Use placeholders* (off by default): for maps several people edit, see below.
   - *Save as new file* or *Replace the original map*.
 
 You can also drop a map onto `EmbedItems.exe` to open it.
@@ -54,6 +55,20 @@ at start* changes your answer and *Check for updates* checks right away. The com
 **What's new**: the first start after an update shows what changed (from [CHANGELOG.md](CHANGELOG.md)).
 *Don't show again* turns that off; *Help > Show changes after updates* turns it back on, and *Help > Changelog*
 shows all versions.
+
+## Editing a map together
+
+When someone who doesn't have your items saves the map, items that use extra files get lost. Placeholders avoid that:
+
+1. Turn on *Use placeholders* and embed the map (or let the Watch tab do it on every save). Every item that uses extra
+   files is replaced by a box of the same size, saved in the map as `Items\_EmbedItems\<path of the item>`. A placeholder
+   already in the map is used again. Items without extra files are embedded as usual.
+2. Everybody can open, edit and save that map in the editor, with or without EmbedItems and the items.
+3. When the map is finished, someone who has the items embeds it with *Use placeholders* off: the boxes become the real
+   items again. If several people own items, each does this in turn; boxes whose item isn't found stay.
+4. Compute shadows and validate the map with the real items, save, and embed it once more.
+
+The boxes have no collision. They keep the item's pivots, variants and checkpoint / start / finish type.
 
 ## Command line
 
@@ -69,6 +84,7 @@ Embed options:
   --replace             save over the original map
   --reembed             write every file already in the map again (icons removed, current compression)
   --keep-icons          keep the items' icons, so extracted items have them (map gets a bit bigger)
+  --placeholders        replace items that use extra files by boxes, for maps several people edit
   --map-name <name>     new map name (default: unchanged)
 
 --filter <list>         not-embedded, missing, outdated, all (default: all)

@@ -15,6 +15,12 @@ public sealed record EmbedOptions
     public string? MapName { get; init; }
 
     /// <summary>
+    /// Instead of MapName: every map keeps its own name, with " (embedded)" or " (placeholders)" at the end. For
+    /// embedding several maps; a map that has nothing to embed isn't written just for its name.
+    /// </summary>
+    public bool AddNameSuffix { get; init; }
+
+    /// <summary>
     /// Re-embed everything: write every file already in the map again with the current cleanup (no icons unless
     /// KeepIcons, uncompressed item bodies, smallest zip), even when nothing else changed. Content stays the same.
     /// </summary>
@@ -25,6 +31,12 @@ public sealed record EmbedOptions
     /// in the map without icon get it back from the Items folder (needs OverwriteFromDisk).
     /// </summary>
     public bool KeepIcons { get; init; }
+
+    /// <summary>
+    /// For maps several people work on: items that use extra files are replaced by placeholder boxes (Placeholder)
+    /// instead of being embedded. Without this option, placeholders in the map are replaced by the real items again.
+    /// </summary>
+    public bool Placeholders { get; init; }
 }
 
 public enum ItemState
@@ -49,6 +61,10 @@ public enum ItemState
     NotFound,
     /// <summary>Can't work when embedded (see the summary); left unchanged.</summary>
     CannotEmbed,
+    /// <summary>Uses extra files; its placed objects will use a placeholder box (EmbedOptions.Placeholders).</summary>
+    WillUsePlaceholder,
+    /// <summary>A placeholder in the map that stays: wanted, or the real item isn't in the Items folder.</summary>
+    IsPlaceholder,
 }
 
 /// <summary>What happens to one file of the map's embedded zip (see MapPlan.FilesOf / OtherFiles).</summary>
@@ -88,6 +104,9 @@ public sealed class ItemPlan
     public string Summary { get; set; } = "";
     public List<string> Notes { get; } = [];
 
+    /// <summary>Files that got another path in the map. Nothing to act on and often hundreds, so only the UI's tooltip shows them.</summary>
+    public List<string> PathNotes { get; } = [];
+
     /// <summary>How many objects in the map use this item.</summary>
     public int PlacedCount { get; set; }
 
@@ -114,10 +133,15 @@ public sealed class ItemPlan
     /// <summary>Entry of an item the game embedded (not ours) to remove because it is now embedded properly under EmbeddedName.</summary>
     internal string? OldZipKey { get; set; }
 
-    public bool Changes => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.WillAddUnchanged;
+    public bool Changes => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.WillAddUnchanged or ItemState.WillUsePlaceholder;
 
     /// <summary>True once the item is (or will be) embedded by EmbedItems under its own name (placed objects point to it).</summary>
-    internal bool IsOurs => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.UpToDate or ItemState.WillAddUnchanged;
+    internal bool IsOurs => State is ItemState.WillEmbed or ItemState.WillUpdate or ItemState.WillRestoreFiles or ItemState.UpToDate or ItemState.WillAddUnchanged
+        or ItemState.WillUsePlaceholder or ItemState.IsPlaceholder;
+
+    /// <summary>Its placed objects are placeholders now and will use the real item.</summary>
+    public bool ReplacesPlaceholder => IsOurs && State != ItemState.WillUsePlaceholder && State != ItemState.IsPlaceholder
+        && PlacedIds.Any(id => Placeholder.OriginalOf(id) is not null);
 }
 
 /// <summary>Result of scanning a map: what embedding would do. Embedder.Apply carries it out.</summary>
@@ -204,7 +228,7 @@ public sealed class MapPlan
 
     static string? OriginalOf(EmbedTable.Row? row) => row is { Moved: true } ? row.Original : null;
 
-    public bool HasNotEmbedded => Items.Any(i => i.State is ItemState.WillEmbed or ItemState.WillAddUnchanged);
+    public bool HasNotEmbedded => Items.Any(i => i.State is ItemState.WillEmbed or ItemState.WillAddUnchanged or ItemState.WillUsePlaceholder);
     public bool HasMissingFiles => Items.Any(i => i.State == ItemState.WillRestoreFiles);
     public bool HasOutdated => Items.Any(i => i.State == ItemState.WillUpdate);
 }

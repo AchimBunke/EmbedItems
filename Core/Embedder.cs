@@ -4,13 +4,26 @@ namespace EmbedItems.Core;
 
 public static class Embedder
 {
-    const string Suffix = " (embedded)";
+    const string EmbeddedSuffix = " (embedded)";
+    const string PlaceholderSuffix = " (placeholders)";
+
+    /// <summary>What the names of new files and maps end with.</summary>
+    public static string Suffix(bool placeholders) => placeholders ? PlaceholderSuffix : EmbeddedSuffix;
+
+    /// <summary>The name without either suffix.</summary>
+    public static string WithoutSuffix(string name)
+    {
+        foreach (var suffix in new[] { EmbeddedSuffix, PlaceholderSuffix })
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) name = name[..^suffix.Length];
+        return name;
+    }
 
     /// <summary>Plans and embeds one map. Returns the written file, or null if nothing had to change.</summary>
     public static string? EmbedFile(string mapPath, TrackmaniaFolder tm, EmbedOptions options, Action<string> log)
     {
-        var plan = MapPlanner.Plan(mapPath, tm, options);
         log($"Embedding {Path.GetFileName(mapPath)} ...");
+        log("  Reading the map and its items ...");
+        var plan = MapPlanner.Plan(mapPath, tm, options);
         foreach (var w in plan.Warnings) log("  ! " + w);
         foreach (var item in plan.Items.Where(i => i.State == ItemState.CannotEmbed))
             log($"  ! {PlanText.ItemName(item)}: {PlanText.ItemText(item)}");
@@ -20,8 +33,9 @@ public static class Embedder
     /// <summary>Carries out a plan from MapPlanner. Returns the written file, or null if nothing had to change.</summary>
     public static string? Apply(MapPlan plan, EmbedOptions options, Action<string> log)
     {
-        bool rename = !string.IsNullOrWhiteSpace(options.MapName) && options.MapName != plan.MapName;
-        if (!plan.NeedsWork && !rename)
+        var newName = options.AddNameSuffix ? WithoutSuffix(plan.MapName) + Suffix(options.Placeholders) : options.MapName;
+        bool rename = !string.IsNullOrWhiteSpace(newName) && newName != plan.MapName;
+        if (!plan.NeedsWork && (!rename || options.AddNameSuffix))
         {
             log("  Nothing to do: everything that can be embedded already is.");
             return null;
@@ -29,10 +43,16 @@ public static class Embedder
 
         var writes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var deletes = new HashSet<string>(plan.StaleFiles, StringComparer.OrdinalIgnoreCase);
+        var shown = new HashSet<string>();
         foreach (var item in plan.Items.Where(i => i.Changes))
         {
-            foreach (var (path, bytes) in item.FilesToWrite) writes[path] = bytes;
+            foreach (var (path, bytes) in item.FilesToWrite)
+                if (!writes.ContainsKey(path)) writes[path] = Clean(path, bytes, options.KeepIcons);   // items share files
             if (item.OldZipKey is not null) deletes.Add(item.OldZipKey);
+
+            // logged here and not after saving, so one sees the progress: maps with hundreds of items take a while
+            log($"  {PlanText.ItemName(item)}: {PlanText.Done(item)}");
+            foreach (var n in item.Notes.Where(shown.Add)) log("      - " + n);   // items share files: each note once
         }
 
         var map = plan.Gbx.Node;
@@ -40,8 +60,7 @@ public static class Embedder
         int rewritten = 0;
         if (writes.Count > 0 || deletes.Count > 0 || plan.Reembed)
         {
-            foreach (var path in writes.Keys.ToList())
-                writes[path] = Clean(path, writes[path], options.KeepIcons);
+            log($"  Compressing {(writes.Count > 0 ? $"{writes.Count} file(s)" : "the map's files")} ...");
             var original = (map.EmbeddedZipData ?? []).ToArray();
             bool Replaced(string entryName) => PathUtils.ZipKey(entryName) is { } key && (writes.ContainsKey(key) || deletes.Contains(key));
 
@@ -90,22 +109,23 @@ public static class Embedder
             moved++;
         }
 
-        if (rename) map.MapName = options.MapName!;
+        if (rename) map.MapName = newName!;
         EmbedTable.Write(map, plan.Rows.Values, plan.Links);
 
-        var outPath = options.ReplaceOriginal ? plan.MapPath : OutputPath(plan.MapPath);
+        var outPath = options.ReplaceOriginal ? plan.MapPath : OutputPath(plan.MapPath, options.Placeholders);
+        log("  Saving the map ...");
         if (zips.Count == 0) plan.Gbx.Save(outPath);
         else File.WriteAllBytes(outPath, SaveSmallest(plan.Gbx, zips));
 
-        foreach (var item in plan.Items.Where(i => i.Changes))
-        {
-            log($"  {PlanText.ItemName(item)}: {PlanText.Done(item)}");
-            foreach (var n in item.Notes) log("      - " + n);
-        }
         if (deletes.Count > 0) log($"  Removed {deletes.Count} file(s) no longer used.");
         if (rewritten > 0) log($"  Re-embedded {rewritten} file(s) already in the map.");
         log($"Saved {Path.GetFileName(outPath)} ({moved} placed object(s) use embedded items).");
-        log("  Share this file as it is. Saving it in the editor removes the embedded files again (then just embed it once more).");
+        if (options.Placeholders)
+            log("  Everyone can edit and save this map. When it is finished, embed it without placeholders to put the real items back.");
+        else
+            log("  Share this file as it is. Saving it in the editor removes the embedded files again (then just embed it once more).");
+        if (plan.Items.Any(i => i.ReplacesPlaceholder))
+            log("  ! The real items are back. Shadows and validation were made with placeholders: open this map in the editor, compute shadows, validate, save, and embed it once more.");
         return outPath;
     }
 
@@ -138,13 +158,15 @@ public static class Embedder
         return best!;
     }
 
-    /// <summary>"Map.Map.Gbx" -> "Map (embedded).Map.Gbx". A map that already is an embedded copy is updated in place.</summary>
-    public static string OutputPath(string mapPath)
+    /// <summary>
+    /// "Map.Map.Gbx" -> "Map (embedded).Map.Gbx", or "Map (placeholders).Map.Gbx". A map that already is such a copy is
+    /// updated in place; the other kind of copy gets the other suffix instead of both.
+    /// </summary>
+    public static string OutputPath(string mapPath, bool placeholders = false)
     {
         var name = Path.GetFileName(mapPath);
         // case-insensitive on purpose: a plain Replace would leave "x.map.gbx" and overwrite the original
         var stem = name.EndsWith(".Map.Gbx", StringComparison.OrdinalIgnoreCase) ? name[..^".Map.Gbx".Length] : Path.GetFileNameWithoutExtension(name);
-        if (!stem.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase)) stem += Suffix;
-        return Path.Combine(Path.GetDirectoryName(mapPath)!, stem + ".Map.Gbx");
+        return Path.Combine(Path.GetDirectoryName(mapPath)!, WithoutSuffix(stem) + Suffix(placeholders) + ".Map.Gbx");
     }
 }

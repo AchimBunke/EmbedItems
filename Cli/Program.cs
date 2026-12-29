@@ -40,6 +40,7 @@ var embedOptions = new EmbedOptions
     ReplaceOriginal = options.ContainsKey("--replace"),
     ReembedAll = options.ContainsKey("--reembed"),
     KeepIcons = options.ContainsKey("--keep-icons"),
+    Placeholders = options.ContainsKey("--placeholders"),
     MapName = options.GetValueOrDefault("--map-name"),
 };
 
@@ -159,6 +160,9 @@ static void PrintHelp() => Console.WriteLine("""
                             compression), even when nothing changed; makes older embedded maps smaller
       --keep-icons          keep the items' icons, for sharing items through the map: extracted items
                             then have their icon in the editor (makes the map a bit bigger)
+      --placeholders        for maps several people edit: items that use extra files are replaced by boxes of the
+                            same size, which the editor keeps on every save. Written as "<name> (placeholders).Map.Gbx".
+                            Embedding without this option puts the real items back (needs them in your Items folder)
       --map-name <name>     new map name (default: unchanged)
 
     --filter <list>         comma separated: not-embedded, missing, outdated, all (default: all)

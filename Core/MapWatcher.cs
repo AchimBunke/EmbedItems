@@ -30,7 +30,11 @@ public sealed class MapWatcher : IDisposable
     }
 
     /// <summary>Ignore changes to a file the tool just wrote.</summary>
-    public void Ignore(string path) => ignoreUntil[Path.GetFullPath(path)] = DateTime.UtcNow.AddSeconds(5);
+    public void Ignore(string path)
+    {
+        ignoreUntil[Path.GetFullPath(path)] = DateTime.UtcNow.AddSeconds(5);
+        pending.TryRemove(Path.GetFullPath(path), out _);   // events that came while it was being written
+    }
 
     void OnEvent(object? sender, FileSystemEventArgs e)
     {

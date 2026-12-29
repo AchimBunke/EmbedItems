@@ -13,6 +13,8 @@ public static class PlanText
         ItemState.EmbeddedByOthers => "embedded by game",
         ItemState.NotFound => "not found",
         ItemState.CannotEmbed => "CAN'T EMBED",
+        ItemState.WillUsePlaceholder => "will replace",
+        ItemState.IsPlaceholder => "placeholder",
         _ => state.ToString(),
     };
 
@@ -41,10 +43,11 @@ public static class PlanText
         foreach (var w in plan.Warnings) yield return "  ! " + w;
         if (plan.Items.Count == 0) yield return "  No custom items are placed in this map.";
 
+        var shown = new HashSet<string>();
         foreach (var item in plan.Items)
         {
             yield return $"  {ItemName(item)}: {ItemText(item)}";
-            foreach (var n in item.Notes) yield return "      - " + n;
+            foreach (var n in item.Notes.Where(shown.Add)) yield return "      - " + n;   // items share files: each note once
         }
         if (plan.StaleFiles.Count > 0)
             yield return $"  {plan.StaleFiles.Count} file(s) in the map are no longer used and will be removed.";
@@ -64,6 +67,7 @@ public static class PlanText
         ItemState.WillUpdate => $"updated {PathUtils.ToRef(item.EmbeddedName ?? "")} from your Items folder",
         ItemState.WillRestoreFiles => $"put back {item.FilesToWrite.Count} missing file(s) of {PathUtils.ToRef(item.EmbeddedName ?? "")}",
         ItemState.WillAddUnchanged => "added to the map unchanged",
+        ItemState.WillUsePlaceholder => "replaced by a placeholder",
         _ => item.Summary,
     };
 
@@ -77,6 +81,8 @@ public static class PlanText
         Add(plan.Items.Count(i => i.State == ItemState.WillRestoreFiles), "missing files");
         Add(plan.Items.Count(i => i.State == ItemState.CannotEmbed), "can't embed");
         Add(plan.Items.Count(i => i.State == ItemState.UpToDate), "embedded");
+        Add(plan.Items.Count(i => i.State == ItemState.WillUsePlaceholder), "to replace by placeholders");
+        Add(plan.Items.Count(i => i.State == ItemState.IsPlaceholder), "placeholders");
         if (plan.Reembed) parts.Add("re-embed");
         if (!plan.Validated) parts.Add("not validated");
         return parts.Count == 0 ? "nothing to embed" : string.Join(", ", parts);

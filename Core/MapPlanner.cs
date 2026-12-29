@@ -76,6 +76,14 @@ public static class MapPlanner
         foreach (var row in ctx.OldRows.Values)
             if (!stillNeeded.Contains(row.Entry) && ctx.Zip.ContainsKey(row.Entry))
                 plan.StaleFiles.Add(row.Entry);
+        // placeholders have no rows, their folder says what they are. One whose real item can't be embedded stays.
+        foreach (var key in ctx.Zip.Keys)
+            if (Placeholder.OriginalOf(key) is not null && !stillNeeded.Contains(key) && !plan.Items.Any(i => !i.IsOurs && i.PlacedIds.Contains(key)))
+                plan.StaleFiles.Add(key);
+        // the real item the game embedded without its files, now that all its objects use the placeholder
+        foreach (var item in plan.Items.Where(i => i.State is ItemState.WillUsePlaceholder or ItemState.IsPlaceholder))
+            if (ctx.Zip.ContainsKey(item.OriginalPath) && !stillNeeded.Contains(item.OriginalPath))
+                plan.StaleFiles.Add(item.OriginalPath);
 
         // the table written with the map: one row per file the items need (a shared file once)
         foreach (var row in plan.Items.SelectMany(i => i.Rows))
@@ -87,7 +95,9 @@ public static class MapPlanner
             if (!plan.Links.Contains(link) && plan.Rows.Values.Any(r => IsBelow(r.Original, link.Target)))
                 plan.Links.Add(link);
 
-        if (!plan.Validated)
+        if (!options.Placeholders && plan.Items.Any(i => i.State == ItemState.IsPlaceholder))
+            plan.Warnings.Add("Some items are still placeholders: the real ones aren't in your Items folder. Someone who has them can embed this map to replace them.");
+        if (!plan.Validated && !options.Placeholders)   // a map with placeholders is still being worked on
             plan.Warnings.Add("The map is not validated (no author time). Validate it in the editor BEFORE embedding: " +
                               "validating or saving an embedded map in the editor removes the embedded files again.");
         if (map.Blocks?.Any(b => b.Name?.EndsWith(".Block.Gbx", StringComparison.OrdinalIgnoreCase) == true) == true)
@@ -165,6 +175,78 @@ public static class MapPlanner
     }
 
     static ItemPlan PlanPlaced(string placedId, Context ctx)
+    {
+        if (Placeholder.OriginalOf(placedId) is { } original)
+            return PlanPlaceholderObject(placedId, original, ctx);
+
+        if (ctx.Options.Placeholders)
+        {
+            var real = ctx.OldRows.GetValueOrDefault(placedId)?.Original ?? placedId;
+            var placeholder = NeedsPlaceholder(real, ctx) ? PlanPlaceholder(real, ctx) : null;
+            if (placeholder is not null && placeholder.State != ItemState.CannotEmbed) return placeholder;
+
+            var normal = PlanReal(placedId, ctx);
+            if (placeholder is not null)
+                normal.Notes.Insert(0, placeholder.Summary + " The real item is used; the next save in the editor may lose it.");
+            if (ctx.Disk(real) is null && normal.NeededFiles.Count > 1)
+                normal.Notes.Insert(0, "It uses extra files but isn't in your Items folder, so no placeholder can be made. " +
+                                       "The next save in the editor may lose it: extract it from the map first, then try again.");
+            return normal;
+        }
+        return PlanReal(placedId, ctx);
+    }
+
+    /// <summary>The item is on disk and the editor couldn't embed it completely (it uses files, or it can't be embedded at all).</summary>
+    static bool NeedsPlaceholder(string original, Context ctx) =>
+        ctx.Disk(original) is not null && PlanFromDisk(original, ctx, ours: null).State != ItemState.WillAddUnchanged;
+
+    /// <summary>Placed objects of the item use its placeholder: the one already in the map, or a new one.</summary>
+    static ItemPlan PlanPlaceholder(string original, Context ctx)
+    {
+        var entry = Placeholder.EntryOf(original);
+        var plan = new ItemPlan { OriginalPath = original, EmbeddedName = entry };
+        plan.NeededFiles.Add(entry);
+
+        var bytes = ctx.FromZip(entry);
+        try
+        {
+            if (bytes is null) plan.FilesToWrite[entry] = bytes = Placeholder.Create(ctx.Tm.DiskPath(original));
+            plan.Ident = GbxFileUtils.ReadIdent(bytes);
+        }
+        catch (Exception ex) { return Fail(plan, $"Can't make a placeholder: {ex.Message}"); }
+
+        plan.State = ItemState.WillUsePlaceholder;
+        plan.Summary = plan.FilesToWrite.Count > 0 ? "uses extra files, will be replaced by a new placeholder box."
+                                                   : "uses extra files, will be replaced by its placeholder already in the map.";
+        return plan;
+    }
+
+    /// <summary>An object that is placed as placeholder: stays one, or gets the real item back.</summary>
+    static ItemPlan PlanPlaceholderObject(string placedId, string original, Context ctx)
+    {
+        bool onDisk = ctx.Disk(original) is not null;
+        if (!ctx.Options.Placeholders)
+        {
+            // someone else may have put the real item back already: then it is in the map
+            var embedded = ctx.OldRows.Values.FirstOrDefault(r => IsItem(r.Entry) && r.Original.Equals(original, StringComparison.OrdinalIgnoreCase));
+            if (embedded is not null) return PlanOurs(embedded, ctx);
+            if (onDisk) return PlanFromDisk(original, ctx, ours: null);
+        }
+
+        if (ctx.FromZip(placedId) is not { } bytes)
+            return onDisk ? PlanPlaceholder(original, ctx)
+                          : Simple(placedId, ItemState.NotFound, "a placeholder that is no longer in the map; the real item isn't in your Items folder. Left unchanged.");
+
+        // without the real item it goes by its own path: it must not take over objects that use the real one
+        var plan = new ItemPlan { OriginalPath = onDisk ? original : placedId, EmbeddedName = placedId, State = ItemState.IsPlaceholder };
+        plan.Summary = onDisk ? "is a placeholder." : $"is a placeholder; the real item (Items\\{ToRef(original)}) isn't in your Items folder.";
+        plan.NeededFiles.Add(placedId);
+        try { plan.Ident = GbxFileUtils.ReadIdent(bytes); }
+        catch { }   // unreadable: its objects just aren't touched
+        return plan;
+    }
+
+    static ItemPlan PlanReal(string placedId, Context ctx)
     {
         if (ctx.OldRows.TryGetValue(placedId, out var row))
             return PlanOurs(row, ctx);
@@ -451,9 +533,9 @@ public static class MapPlanner
         foreach (var f in files.Where(f => plan.FilesToWrite.ContainsKey(f.Entry)))
         {
             if (f.Moved && !IsItem(f.Original))
-                plan.Notes.Add($"Items\\{ToRef(f.Original)} uses files above its folder; in the map it goes to Items\\{ToRef(f.Entry)}.");
+                plan.PathNotes.Add($"Items\\{ToRef(f.Original)} uses files above its folder; in the map it goes to Items\\{ToRef(f.Entry)}.");
             else if (f.HadIndirectRefs)
-                plan.Notes.Add($"Items\\{ToRef(f.Original)} used absolute or indirect paths; in the map they become plain relative paths.");
+                plan.PathNotes.Add($"Items\\{ToRef(f.Original)} used absolute or indirect paths; in the map they become plain relative paths.");
         }
     }
 
